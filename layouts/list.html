@@ -1,0 +1,68 @@
+{{ define "main" }}
+{{- $pages := .RegularPages.ByDate.Reverse }}
+{{- if eq .Kind "taxonomy" }}{{ $pages = slice }}{{ end }}
+<section class="archive">
+  <div class="latest-head">
+    <h1>{{ if eq .Kind "term" }}#{{ .Data.Term }}{{ else }}{{ .Title }}{{ end }}</h1>
+    {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
+  </div>
+
+  {{- if eq .Kind "taxonomy" }}
+  <p class="tagcloud">
+    {{- range .Pages.ByTitle }}<a href="{{ .RelPermalink }}">#{{ .Data.Term }} <small>({{ len .Pages }})</small></a> {{ end }}
+  </p>
+  {{- else }}
+  <div class="search search-big" role="search">
+    <span aria-hidden="true">&gt;</span>
+    <label for="q" class="sr-only">Filter experiments</label>
+    <input id="q" type="search" placeholder="type to filter by title, tag or description..." autocomplete="off">
+    <span id="q-count" class="q-count" aria-live="polite"></span>
+  </div>
+
+  <ol class="rows" id="rows">
+    {{- range $pages }}
+    <li class="row" data-search="{{ lower (printf "%s %s %s" .Title .Description (delimit (.Params.tags | default slice) " ")) }}">
+      <a href="{{ .RelPermalink }}">
+        <div class="row-thumb">
+          {{- with .Resources.GetMatch "thumb.*" }}<img src="{{ .RelPermalink }}" alt="" loading="lazy">
+          {{- else }}<div class="thumb-placeholder" aria-hidden="true">{{ substr .Title 0 1 | upper }}</div>{{ end }}
+        </div>
+        <div class="row-text">
+          <span class="row-date">{{ .Date.Format "2006-01-02" }}</span>
+          <span class="row-title">{{ .Title }}</span>
+          <span class="row-desc">{{ .Description }}</span>
+          <span class="row-tags">{{ range .Params.tags }}#{{ . }} {{ end }}</span>
+        </div>
+      </a>
+    </li>
+    {{- end }}
+  </ol>
+  <p id="no-results" class="lede" hidden>no matches. try another word.</p>
+
+  <script>
+    (function () {
+      var input = document.getElementById('q');
+      var rows = Array.prototype.slice.call(document.querySelectorAll('#rows .row'));
+      var count = document.getElementById('q-count');
+      var empty = document.getElementById('no-results');
+      function apply() {
+        var words = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        var shown = 0;
+        rows.forEach(function (r) {
+          var hay = r.getAttribute('data-search');
+          var ok = words.every(function (w) { return hay.indexOf(w) !== -1; });
+          r.hidden = !ok;
+          if (ok) shown++;
+        });
+        count.textContent = shown + '/' + rows.length;
+        empty.hidden = shown !== 0;
+      }
+      var q = new URLSearchParams(location.search).get('q');
+      if (q) input.value = q;
+      input.addEventListener('input', apply);
+      apply();
+    })();
+  </script>
+  {{- end }}
+</section>
+{{ end }}

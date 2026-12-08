@@ -1,0 +1,14 @@
+{
+  "name": "sundaytokens",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "new": "node scripts/new-experiment.mjs",
+    "build": "node scripts/build-experiments.mjs",
+    "dev": "hugo server --buildDrafts --buildFuture",
+    "site": "npm run build && hugo --gc --minify"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

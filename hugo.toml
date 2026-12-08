@@ -1,0 +1,53 @@
+baseURL = "https://sundaytokens.com/"
+locale = "en-US"
+title = "Sunday Tokens"
+enableRobotsTXT = true
+
+# Experiments dated in the future stay hidden until their Sunday.
+# The deploy workflow rebuilds every Sunday, so they go live on their own.
+buildFuture = false
+
+[params]
+  tagline = "leftover tokens, spent on small weird programs. new one every sunday."
+  author = "Cornel Stefanache"
+  # Short blurb shown at the bottom of every page. The full story lives in content/about.md.
+  aboutShort = "I spend the AI tokens I didn't use during the week on one small experiment: a simulation, a game, a toy. It goes up here every Sunday."
+  repo = "https://github.com/cstefanache/sundaytokens"
+  github = "https://github.com/cstefanache"
+
+[taxonomies]
+  tag = "tags"
+
+[outputs]
+  home = ["HTML", "RSS"]
+  section = ["HTML", "RSS"]
+
+[markup.goldmark.renderer]
+  unsafe = true
+
+# Every experiment lives in experiments/<slug>/:
+#   index.md      -> the page (front matter + notes), mounted as content
+#   thumb.*       -> thumbnail, a page resource
+#   dev/          -> source, never published
+#   prod/         -> minified build, published at /experiments/<slug>/prod/
+[module]
+  [[module.mounts]]
+    source = "content"
+    target = "content"
+  [[module.mounts]]
+    source = "experiments"
+    target = "content/experiments"
+    files = ["! */dev/**", "! */prod/**"]
+  [[module.mounts]]
+    source = "static"
+    target = "static"
+  [[module.mounts]]
+    source = "experiments"
+    target = "static/experiments"
+    files = ["*/prod/**"]
+  [[module.mounts]]
+    source = "layouts"
+    target = "layouts"
+  [[module.mounts]]
+    source = "assets"
+    target = "assets"

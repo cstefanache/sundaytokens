@@ -1,0 +1,9 @@
+{{ define "main" }}
+<article class="window page">
+  <div class="titlebar"><span>{{ .Title | lower }}.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+  <div class="window-body prose">
+    <h1>{{ .Title }}</h1>
+    {{ .Content }}
+  </div>
+</article>
+{{ end }}

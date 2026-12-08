@@ -1,0 +1,14 @@
+{{/* A small thumbnail card for one experiment. Context: the page. */}}
+<a class="card" href="{{ .RelPermalink }}">
+  <div class="card-thumb">
+    {{- with .Resources.GetMatch "thumb.*" }}
+      <img src="{{ .RelPermalink }}" alt="" loading="lazy">
+    {{- else }}
+      <div class="thumb-placeholder" aria-hidden="true">{{ substr .Title 0 1 | upper }}</div>
+    {{- end }}
+  </div>
+  <div class="card-meta">
+    <span class="card-title">{{ .Title }}</span>
+    <span class="card-date">{{ .Date.Format "02 Jan 2006" }}</span>
+  </div>
+</a>

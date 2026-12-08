@@ -1,0 +1,14 @@
+<footer class="site-footer wrap">
+  <div class="window window-small">
+    <div class="titlebar"><span>about.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+    <div class="window-body">
+      <p>{{ site.Params.aboutShort }}</p>
+      <p><a href="{{ "about/" | relURL }}">more about me →</a></p>
+    </div>
+  </div>
+  <p class="fineprint">
+    © {{ now.Year }} {{ site.Params.author }} ·
+    <a href="{{ site.Params.repo }}">source</a> ·
+    built with hugo and leftover tokens
+  </p>
+</footer>

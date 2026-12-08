@@ -1,0 +1,24 @@
+{{ define "main" }}
+<article class="experiment">
+  <header class="latest-head">
+    <span class="badge">{{ .Date.Format "Sunday, 02 January 2006" }}</span>
+    <h1>{{ .Title }}</h1>
+    {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
+  </header>
+
+  {{ partial "player.html" . }}
+
+  {{ with .Content }}
+  <div class="window notes">
+    <div class="titlebar"><span>notes.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+    <div class="window-body prose">{{ . }}</div>
+  </div>
+  {{ end }}
+
+  <nav class="pager">
+    {{- /* In Hugo, PrevInSection is the older page and NextInSection the newer one. */}}
+    {{ with .PrevInSection }}<a href="{{ .RelPermalink }}">← older: {{ .Title }}</a>{{ else }}<span></span>{{ end }}
+    {{ with .NextInSection }}<a href="{{ .RelPermalink }}">newer: {{ .Title }} →</a>{{ end }}
+  </nav>
+</article>
+{{ end }}

@@ -1,0 +1,44 @@
+{{ define "main" }}
+{{- $exps := (where site.RegularPages "Section" "experiments").ByDate.Reverse }}
+{{- with index $exps 0 }}
+  {{- $latest := . }}
+  <section class="latest">
+    <div class="latest-head">
+      <span class="badge blink">● this sunday</span>
+      <h1><a href="{{ .RelPermalink }}">{{ .Title }}</a></h1>
+      {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
+    </div>
+    {{ partial "player.html" . }}
+    <p class="more"><a href="{{ .RelPermalink }}">read the notes →</a></p>
+  </section>
+
+  {{- $prev := first 3 (after 1 $exps) }}
+  {{- if $prev }}
+  <section class="shelf">
+    <h2 class="shelf-title"><span>previously</span></h2>
+    <div class="cards">
+      {{- range $prev }}{{ partial "card.html" . }}{{ end }}
+    </div>
+  </section>
+  {{- end }}
+
+  {{- /* Most popular: highest `popularity` in front matter, skipping what is already on this page. */}}
+  {{- $pool := complement (first 4 $exps) $exps }}
+  {{- $popular := first 3 (sort $pool "Params.popularity" "desc") }}
+  {{- if $popular }}
+  <section class="shelf">
+    <h2 class="shelf-title"><span>most popular</span></h2>
+    <div class="cards">
+      {{- range $popular }}{{ partial "card.html" . }}{{ end }}
+    </div>
+  </section>
+  {{- end }}
+
+  <p class="more center"><a href="{{ "experiments/" | relURL }}">browse all {{ len $exps }} experiments →</a></p>
+{{- else }}
+  <section class="latest">
+    <h1>nothing here yet</h1>
+    <p class="lede">The first experiment drops on Sunday.</p>
+  </section>
+{{- end }}
+{{ end }}
