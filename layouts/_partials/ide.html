@@ -1,0 +1,78 @@
+{{- /* An IDE-like window: file tree on the left, the open file on the right.
+       Context: dict
+         files  slice of dicts: name, html (rendered content), kind ("prose" | "code"),
+                lang (code only), lines (code only), url (optional download link)
+       With one file it renders as a plain window. Without JS every file shows, stacked. */ -}}
+{{- $files := .files }}
+
+{{- if eq (len $files) 1 }}
+{{- $f := index $files 0 }}
+<div class="window{{ if eq $f.kind "code" }} code{{ end }}">
+  <div class="titlebar">
+    <span>{{ $f.name }}</span>
+    {{- with $f.url }}<span><a class="tb-link" href="{{ . }}" download>[download]</a></span>
+    {{- else }}<span class="tb-buttons" aria-hidden="true">▫▫▫</span>{{ end }}
+  </div>
+  {{ if eq $f.kind "code" }}{{ $f.html }}{{ else }}<div class="window-body prose">{{ $f.html }}</div>{{ end }}
+</div>
+{{- else if $files }}
+<div class="window ide">
+  <div class="titlebar">
+    <span class="ide-path">{{ (index $files 0).name }}</span>
+    <span class="ide-actions">
+      {{- range $i, $f := $files }}{{ with $f.url }}<a class="tb-link" data-for="{{ $i }}" href="{{ . }}" download{{ if $i }} hidden{{ end }}>[download]</a>{{ end }}{{ end -}}
+      <span class="tb-buttons" aria-hidden="true">▫▫▫</span>
+    </span>
+  </div>
+  <div class="ide-body">
+    <nav class="ide-tree" aria-label="Files">
+      <div class="ide-head">explorer</div>
+      <ul class="ide-list">
+        {{- range $i, $f := $files }}
+        {{- $ext := strings.TrimPrefix "." (path.Ext $f.name) | lower }}
+        <li><a class="ide-file" href="#" data-i="{{ $i }}" {{ if eq $i 0 }}aria-current="true"{{ end }}>
+          <span class="ide-icon ext-{{ $ext }}" aria-hidden="true">{{ index (dict "java" "J" "md" "M" "js" "JS" "txt" "≡") $ext | default "•" }}</span>{{ $f.name }}</a></li>
+        {{- end }}
+      </ul>
+    </nav>
+    <div class="ide-pane">
+      {{- range $i, $f := $files }}
+      <div class="ide-doc{{ if eq $f.kind "code" }} code{{ end }}" data-i="{{ $i }}" data-name="{{ $f.name }}"
+        data-status="{{ if eq $f.kind "code" }}{{ $f.lang }} · {{ $f.lines }} lines{{ else }}text · {{ countwords (plainify $f.html) }} words{{ end }}">
+        <div class="ide-doc-name">{{ $f.name }}</div>
+        {{ if eq $f.kind "code" }}{{ $f.html }}{{ else }}<div class="window-body prose">{{ $f.html }}</div>{{ end }}
+      </div>
+      {{- end }}
+    </div>
+  </div>
+  <div class="ide-status">
+    <span class="ide-status-file">{{ (index $files 0).name }}</span>
+    <span class="ide-status-info"></span>
+  </div>
+</div>
+<script>
+  (function () {
+    var ide = document.currentScript.previousElementSibling;
+    var links = Array.prototype.slice.call(ide.querySelectorAll('.ide-file'));
+    var docs = Array.prototype.slice.call(ide.querySelectorAll('.ide-doc'));
+    var dls = Array.prototype.slice.call(ide.querySelectorAll('.ide-actions [data-for]'));
+    var path = ide.querySelector('.ide-path');
+    var sFile = ide.querySelector('.ide-status-file');
+    var sInfo = ide.querySelector('.ide-status-info');
+    ide.classList.add('js');
+    function open(i) {
+      links.forEach(function (l, j) { if (i === j) l.setAttribute('aria-current', 'true'); else l.removeAttribute('aria-current'); });
+      docs.forEach(function (d, j) { d.hidden = i !== j; });
+      dls.forEach(function (a) { a.hidden = +a.dataset.for !== i; });
+      path.textContent = docs[i].dataset.name;
+      sFile.textContent = docs[i].dataset.name;
+      sInfo.textContent = docs[i].dataset.status;
+      docs[i].scrollTop = 0;
+    }
+    links.forEach(function (l, i) {
+      l.addEventListener('click', function (e) { e.preventDefault(); open(i); });
+    });
+    open(0);
+  })();
+</script>
+{{- end }}

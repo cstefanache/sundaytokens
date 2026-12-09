@@ -1,0 +1,122 @@
+{{- /* An experiment in tabs. Context: the experiment page. Used on the experiment page and
+       for the latest experiment on the home page.
+
+       Experiment   always: the running experiment
+       How to play  the body of index.md
+       Story        `motivation` front matter (why.txt) and/or story.md
+       Source       anything in source/ (code is highlighted, *.md is shown as text)
+       Prompts      prompts.md
+
+   Without JS every panel simply shows, one after another. With JS they become tabs, and
+   the URL hash (#story, #source, ...) picks the tab so links can point straight at one. */ -}}
+{{- $p := . }}
+{{- $story := .Resources.Get "story.md" }}
+{{- $prompts := .Resources.Get "prompts.md" }}
+{{- $source := .Resources.Match "source/**" }}
+{{- $why := .Params.motivation }}
+{{- $tabs := slice (dict "id" "experiment" "label" "Experiment") }}
+{{- with .Content }}{{ $tabs = $tabs | append (dict "id" "how-to-play" "label" "How to play") }}{{ end }}
+{{- if or $why $story }}{{ $tabs = $tabs | append (dict "id" "story" "label" "Story") }}{{ end }}
+{{- with $source }}{{ $tabs = $tabs | append (dict "id" "source" "label" "Source") }}{{ end }}
+{{- with $prompts }}{{ $tabs = $tabs | append (dict "id" "prompts" "label" "Prompts") }}{{ end }}
+
+<div class="exp-tabs">
+  {{- if gt (len $tabs) 1 }}
+  <div class="tabs" role="tablist" aria-label="{{ .Title }}" hidden>
+    {{- range $i, $t := $tabs }}
+    <button type="button" role="tab" id="tab-{{ $t.id }}" aria-controls="panel-{{ $t.id }}"
+      aria-selected="{{ if eq $i 0 }}true{{ else }}false{{ end }}" tabindex="{{ if eq $i 0 }}0{{ else }}-1{{ end }}">{{ $t.label }}</button>
+    {{- end }}
+  </div>
+  {{- end }}
+
+  <section class="tab-panel" id="panel-experiment" role="tabpanel" aria-labelledby="tab-experiment">
+    {{ partial "player.html" . }}
+  </section>
+
+  {{ with .Content }}
+  <section class="tab-panel" id="panel-how-to-play" role="tabpanel" aria-labelledby="tab-how-to-play">
+    <div class="window">
+      <div class="titlebar"><span>how-to-play.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+      <div class="window-body prose">{{ . }}</div>
+    </div>
+  </section>
+  {{ end }}
+
+  {{ if or $why $story }}
+  <section class="tab-panel" id="panel-story" role="tabpanel" aria-labelledby="tab-story">
+    {{- $files := slice }}
+    {{- with $why }}{{ $files = $files | append (dict "name" "why.txt" "kind" "prose" "html" (. | markdownify)) }}{{ end }}
+    {{- with $story }}{{ $files = $files | append (dict "name" "story.md" "kind" "prose" "html" .Content) }}{{ end }}
+    {{ partial "ide.html" (dict "files" $files) }}
+  </section>
+  {{ end }}
+
+  {{ with $source }}
+  <section class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source">
+    {{- /* Markdown files in source/ are descriptions and come first; everything else is code. */}}
+    {{- $files := slice }}
+    {{- range where . "ResourceType" "page" }}
+    {{- $files = $files | append (dict "name" (path.Base .Name) "kind" "prose" "html" .Content) }}
+    {{- end }}
+    {{- range . }}
+    {{- if ne .ResourceType "page" }}
+    {{- $name := path.Base .Name }}
+    {{- $lang := strings.TrimPrefix "." (path.Ext $name) }}
+    {{- $files = $files | append (dict
+          "name" $name "kind" "code" "lang" $lang "url" .RelPermalink
+          "lines" (len (split (strings.TrimRight "\n" .Content) "\n"))
+          "html" (transform.Highlight .Content $lang "lineNos=inline,style=gruvbox,tabWidth=4")) }}
+    {{- end }}
+    {{- end }}
+    {{ partial "ide.html" (dict "files" $files) }}
+    <p class="more"><a href="{{ site.Params.repo }}/tree/main/experiments/{{ $p.File.ContentBaseName }}/dev" target="_blank" rel="noopener">the code running on this page is on GitHub →</a></p>
+  </section>
+  {{ end }}
+
+  {{ with $prompts }}
+  <section class="tab-panel" id="panel-prompts" role="tabpanel" aria-labelledby="tab-prompts">
+    <div class="window">
+      <div class="titlebar"><span>prompts.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+      <div class="window-body prose">{{ .Content }}</div>
+    </div>
+  </section>
+  {{ end }}
+</div>
+
+{{- if gt (len $tabs) 1 }}
+<script>
+  (function () {
+    var root = document.currentScript.previousElementSibling;
+    var list = root.querySelector('.tabs');
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role=tab]'));
+    var ids = tabs.map(function (t) { return t.id.slice(4); });
+    function show(id, focus) {
+      if (ids.indexOf(id) < 0) id = ids[0];
+      tabs.forEach(function (t, i) {
+        var on = ids[i] === id;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById('panel-' + ids[i]).hidden = !on;
+        if (on && focus) t.focus();
+      });
+    }
+    function pick(i, focus) {
+      history.replaceState(null, '', i ? '#' + ids[i] : location.pathname + location.search);
+      show(ids[i], focus);
+    }
+    list.hidden = false;
+    tabs.forEach(function (t, i) {
+      t.addEventListener('click', function () { pick(i); });
+      t.addEventListener('keydown', function (e) {
+        var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        pick((i + d + tabs.length) % tabs.length, true);
+      });
+    });
+    addEventListener('hashchange', function () { show(location.hash.slice(1)); });
+    show(location.hash.slice(1));
+  })();
+</script>
+{{- end }}

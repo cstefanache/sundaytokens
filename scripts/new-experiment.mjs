@@ -30,12 +30,12 @@ tags: []
 popularity: 0
 # Aspect ratio of the player window on the site.
 aspect: "16/10"
-# Why this experiment? Shown in its own panel under the player.
+# Why this experiment? Shown at the top of the Story tab.
 motivation: >
   What made you want to build this.
 ---
 
-Notes about how it works, what you tried, what surprised you.
+How to play: controls, goal, anything a first-time visitor needs.
 `,
   "dev/index.html": `<!DOCTYPE html>
 <html lang="en">
@@ -82,4 +82,5 @@ for (const [rel, body] of Object.entries(files)) {
   fs.writeFileSync(out, body);
 }
 console.log(`created experiments/${slug} (date ${date})
+optional tabs: add story.md, source/ or prompts.md next to index.md
 next: edit dev/, run "npm run build -- ${slug}", drop a thumb.png in experiments/${slug}/`);

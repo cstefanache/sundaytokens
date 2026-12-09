@@ -7,8 +7,12 @@ Leftover AI tokens from the week → one small JavaScript experiment, published 
 
 ```
 experiments/<slug>/
-  index.md     page: title, date, description, tags, popularity, aspect + notes
+  index.md     page: title, date, description, tags, popularity, aspect, motivation;
+               the body becomes the "How to play" tab, motivation goes on the Story tab
   thumb.png    thumbnail (png/jpg/webp/svg), optional
+  story.md     optional, Story tab (background, history, what you learned), after the motivation
+  source/      optional, adds a Source tab: code files are highlighted, *.md files are shown as text
+  prompts.md   optional, adds a Prompts tab (the prompts used to build it)
   dev/         source, never published
   prod/        minified build, served at /experiments/<slug>/prod/ and shown in an iframe
 content/       about page, archive intro
@@ -30,7 +34,7 @@ git add . && git commit -m "Falling Sand" && git push
 Experiments dated in the future stay hidden. The workflow rebuilds every Sunday at 00:05 UTC,
 so you can push on Wednesday and it appears on Sunday by itself.
 
-**Home page:** the newest experiment plays at the top, then the 3 before it, then the 3 with the
+**Home page:** the newest experiment plays at the top with the same tabs as its page, then the 3 before it, then the 3 with the
 highest `popularity` in front matter (not counting the ones already shown).
 
 **Custom build:** if `dev/` has its own `package.json` with a `build` script (Vite, etc.),

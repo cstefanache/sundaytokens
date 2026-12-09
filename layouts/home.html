@@ -8,8 +8,8 @@
       <h1><a href="{{ .RelPermalink }}">{{ .Title }}</a></h1>
       {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
     </div>
-    {{ partial "player.html" . }}
-    <p class="more"><a href="{{ .RelPermalink }}">read the notes →</a></p>
+    {{ partial "experiment-tabs.html" . }}
+    <p class="more"><a href="{{ .RelPermalink }}">open the experiment page →</a></p>
   </section>
 
   {{- $prev := first 3 (after 1 $exps) }}
