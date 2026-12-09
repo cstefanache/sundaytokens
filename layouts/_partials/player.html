@@ -1,11 +1,12 @@
 {{/* The experiment running in a retro window. Context: the experiment page. */}}
 {{- $src := printf "%sprod/" .RelPermalink }}
-<div class="window player">
+{{- $ar := .Params.aspect | default "16/10" | replaceRE "[^0-9/ .]" "" }}
+<div class="window player" style="{{ printf "--ar: %s" $ar | safeCSS }}">
   <div class="titlebar">
     <span>{{ .File.ContentBaseName }}.exe — {{ .Date.Format "Mon 02 Jan 2006" | lower }}</span>
     <span class="tb-buttons" aria-hidden="true">▫▫▫</span>
   </div>
-  <div class="screen" style="{{ printf "aspect-ratio: %s" (.Params.aspect | default "16/10" | replaceRE "[^0-9/ .]" "") | safeCSS }}">
+  <div class="screen" style="{{ printf "aspect-ratio: %s" $ar | safeCSS }}">
     <iframe src="{{ $src }}" title="{{ .Title }}" loading="lazy" allow="fullscreen; autoplay; gamepad" allowfullscreen></iframe>
   </div>
   <div class="statusbar">
