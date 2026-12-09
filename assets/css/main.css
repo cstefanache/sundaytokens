@@ -89,6 +89,7 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
   background: var(--amber);
   color: #000; font-weight: 700; padding: 3px 10px; font-size: 13px;
   border-bottom: 2px solid var(--ink);
+  position: relative; z-index: 101; /* above the .crt scanlines, so it reads as solid yellow */
 }
 .tb-buttons { letter-spacing: 3px; }
 .window-body { padding: 16px 20px; }
