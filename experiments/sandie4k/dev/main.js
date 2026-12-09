@@ -264,6 +264,14 @@ function draw() {
     return;
   }
   canvas.style.cursor = "crosshair";
+  // The modern look leaves its own transform, alpha and glow on the shared context; the
+  // classic look draws in raw canvas pixels, so start from a clean state.
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = "transparent";
+  ctx.filter = "none";
   offCtx.putImageData(img, 0, 0);
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
