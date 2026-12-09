@@ -7,8 +7,9 @@ Leftover AI tokens from the week → one small JavaScript experiment, published 
 
 ```
 experiments/<slug>/
-  index.md     page: title, date, description, tags, popularity, aspect, motivation;
-               the body becomes the "How to play" tab, motivation goes on the Story tab
+  index.md     page: title, date, description, tags, popularity, aspect, motivation, intro;
+               the body becomes the "How to play" tab, motivation goes on the Story tab,
+               intro (optional) is shown over the game on the first visit
   thumb.png    thumbnail (png/jpg/webp/svg), optional
   story.md     optional, Story tab (background, history, what you learned), after the motivation
   source/      optional, adds a Source tab: code files are highlighted, *.md files are shown as text

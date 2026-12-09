@@ -119,6 +119,25 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
    letterboxed space. */
 .player { margin-bottom: 10px; }
 .player .screen { max-height: calc(100svh - 130px); }
+/* First-visit instructions over the game (front matter `intro`). */
+.intro {
+  position: absolute; inset: 0; z-index: 2;
+  display: grid; place-items: center; padding: 16px;
+  background: #000000b3; backdrop-filter: blur(2px);
+}
+.intro[hidden] { display: none; }
+.intro-box { width: min(440px, 100%); margin: 0; box-shadow: 6px 6px 0 #000; }
+.intro-box .window-body { padding: 14px 18px; }
+.intro-box .prose p:first-child { margin-top: 0; }
+.intro-box ol { padding-left: 1.4em; margin: 10px 0; }
+.intro-box li { margin: 4px 0; }
+.intro-actions { text-align: right; margin: 14px 0 0; }
+.intro-ok {
+  font: inherit; font-weight: 700; cursor: pointer; padding: 6px 12px;
+  background: var(--amber); color: #000; border: 2px solid var(--ink); box-shadow: 3px 3px 0 #000;
+}
+.intro-ok:hover { background: var(--green); }
+.intro-ok:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .more { margin: 6px 0 40px; }
 
 /* ---------- shelves & cards ---------- */

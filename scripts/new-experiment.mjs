@@ -30,6 +30,9 @@ tags: []
 popularity: 0
 # Aspect ratio of the player window on the site.
 aspect: "16/10"
+# Optional: short instructions shown over the game on the first visit ([help] reopens them).
+# intro: |
+#   What to do, in two or three lines.
 # Why this experiment? Shown at the top of the Story tab.
 motivation: >
   What made you want to build this.

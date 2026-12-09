@@ -8,14 +8,50 @@
   </div>
   <div class="screen" style="{{ printf "aspect-ratio: %s" $ar | safeCSS }}">
     <iframe src="{{ $src }}" title="{{ .Title }}" loading="lazy" allow="fullscreen; autoplay; gamepad" allowfullscreen></iframe>
+    {{- with .Params.intro }}
+    {{- /* Optional first-visit instructions (front matter `intro`), shown over the game in
+           every look. Hidden until JS decides; dismissing it is remembered per experiment. */}}
+    <div class="intro" role="dialog" aria-modal="true" aria-labelledby="intro-title-{{ $.File.ContentBaseName }}" hidden>
+      <div class="window intro-box">
+        <div class="titlebar"><span id="intro-title-{{ $.File.ContentBaseName }}">start-here.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+        <div class="window-body prose">
+          {{ . | markdownify }}
+          <p class="intro-actions"><button type="button" class="intro-ok">[ got it ]</button></p>
+        </div>
+      </div>
+    </div>
+    {{- end }}
   </div>
   <div class="statusbar">
     <span>{{ range $i, $t := .GetTerms "tags" }}{{ if $i }} {{ end }}<a href="{{ $t.RelPermalink }}">#{{ $t.Data.Term }}</a>{{ end }}</span>
     <span>
+      {{- with .Params.intro }}<a href="#" class="intro-open">[help]</a>{{ end }}
       <a class="fullscreen" href="{{ $src }}" target="_blank" rel="noopener">[full screen]</a>
       <a href="{{ site.Params.repo }}/tree/main/experiments/{{ .File.ContentBaseName }}/dev" target="_blank" rel="noopener">[source]</a>
     </span>
   </div>
+  {{- with .Params.intro }}
+  <script>
+    (function () {
+      var win = document.currentScript.closest('.player');
+      var box = win.querySelector('.intro');
+      var ok = box.querySelector('.intro-ok');
+      var key = 'intro:{{ $.File.ContentBaseName }}';
+      function open() { box.hidden = false; ok.focus({ preventScroll: true }); }
+      function close() {
+        box.hidden = true;
+        try { localStorage.setItem(key, '1'); } catch (e) {}
+        win.querySelector('iframe').focus({ preventScroll: true });
+      }
+      ok.addEventListener('click', close);
+      box.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+      win.querySelector('.intro-open').addEventListener('click', function (e) { e.preventDefault(); open(); });
+      var seen = null;
+      try { seen = localStorage.getItem(key); } catch (e) {}
+      if (!seen) box.hidden = false;
+    })();
+  </script>
+  {{- end }}
   {{- with .Params.skins }}
   {{- /* The look is picked by the Experiment tabs (experiment-tabs.html), which fire a
          "skin" event here. The game listens for postMessage({skin}) and reads the same

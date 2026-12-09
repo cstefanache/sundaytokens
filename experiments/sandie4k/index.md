@@ -10,6 +10,13 @@ aspect: "1/1"
 skins:
   - { id: classic, label: "Classic" }
   - { id: modern, label: "Remastered" }
+# Shown over the game on the first visit (both looks); [help] under the game reopens it.
+intro: |
+  Get the sand from the **blue spout** into the **red collector**.
+
+  1. Click **Line** or **Fan** at the bottom.
+  2. Drag in the field to draw a line, or click to place a fan.
+  3. Hit **Start** and catch enough grains before the spout runs dry.
 motivation: >
   In 2011 I wanted to see how much physics I could squeeze into 4 KB of Java.
   Sandie4K was the answer: falling-sand grains that bounce, slide and get blown
