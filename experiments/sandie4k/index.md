@@ -5,6 +5,8 @@ description: "Guide falling sand into the red goal with lines and fans. A 2011 J
 tags: ["game", "puzzle", "falling-sand", "java4k", "port"]
 popularity: 10
 aspect: "1/1"
+# Looks the player can switch between; the first one is the default.
+skins: ["classic", "modern"]
 motivation: >
   In 2011 I wanted to see how much physics I could squeeze into 4 KB of Java.
   Sandie4K was the answer: falling-sand grains that bounce, slide and get blown
@@ -57,3 +59,20 @@ software framebuffer, the level data is copied byte for byte, and the simulation
 runs at the applet's fixed 3 ms tick. I made three small changes. Lines are drawn by
 dragging, where the original relied on that event-ordering trick. The last level loops
 back to the first instead of crashing. And there's a level counter in the corner.
+
+## Classic or modern
+
+Use the **classic / modern** switch under the game to change its look. **Classic** looks
+like the 2011 applet. **Modern** shows the exact same simulation as a neon CRT toy, with
+glowing walls, spinning fans with visible airflow, and sand-coloured grains. It also adds
+feedback the original never had:
+
+- a ghost fan under your cursor that shows its reach, and turns pink when you have none left
+- a shake and a hint when an action isn't allowed
+- sparks and a "+1" for every saved grain, plus a celebration when you clear a level
+- progress bars for saved grains and sand left
+- a nudge to press STOP once the spout is empty
+- small chiptune sounds (mute with ♪)
+
+Only the drawing changes. Collisions still come from the hidden pixel buffer, so a
+level plays exactly the same in both looks.

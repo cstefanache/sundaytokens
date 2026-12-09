@@ -11,8 +11,42 @@
   <div class="statusbar">
     <span>{{ range $i, $t := .GetTerms "tags" }}{{ if $i }} {{ end }}<a href="{{ $t.RelPermalink }}">#{{ $t.Data.Term }}</a>{{ end }}</span>
     <span>
-      <a href="{{ $src }}" target="_blank" rel="noopener">[full screen]</a>
+      {{- with .Params.skins }}
+      <span class="skins" role="group" aria-label="Look">
+        {{- range $i, $k := . }}<button type="button" data-skin="{{ $k }}" aria-pressed="{{ if eq $i 0 }}true{{ else }}false{{ end }}">{{ $k }}</button>{{ end -}}
+      </span>
+      {{- end }}
+      <a class="fullscreen" href="{{ $src }}" target="_blank" rel="noopener">[full screen]</a>
       <a href="{{ site.Params.repo }}/tree/main/experiments/{{ .File.ContentBaseName }}/dev" target="_blank" rel="noopener">[source]</a>
     </span>
   </div>
+  {{- with .Params.skins }}
+  {{- /* Switch the running experiment's look without reloading it. The experiment listens
+         for postMessage({skin}) and reads the same localStorage key on start. */}}
+  <script>
+    (function () {
+      var win = document.currentScript.closest('.player');
+      var key = 'skin:{{ $.File.ContentBaseName }}';
+      var frame = win.querySelector('iframe');
+      var full = win.querySelector('a.fullscreen');
+      var base = full.getAttribute('href');
+      var btns = Array.prototype.slice.call(win.querySelectorAll('.skins button'));
+      function apply(skin, send) {
+        btns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.skin === skin)); });
+        full.setAttribute('href', base + '?skin=' + encodeURIComponent(skin));
+        if (send && frame.contentWindow) frame.contentWindow.postMessage({ skin: skin }, location.origin);
+      }
+      var saved = null;
+      try { saved = localStorage.getItem(key); } catch (e) {}
+      if (saved && btns.some(function (b) { return b.dataset.skin === saved; })) apply(saved, false);
+      btns.forEach(function (b) {
+        b.addEventListener('click', function () {
+          try { localStorage.setItem(key, b.dataset.skin); } catch (e) {}
+          apply(b.dataset.skin, true);
+          frame.focus();
+        });
+      });
+    })();
+  </script>
+  {{- end }}
 </div>

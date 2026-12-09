@@ -97,6 +97,15 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
   border-top: 2px solid var(--line); padding: 6px 10px; font-size: 13px; background: var(--bg-2);
 }
 .statusbar a { margin-left: 8px; }
+.skins { display: inline-flex; border: 1px solid var(--line); vertical-align: middle; }
+.skins button {
+  font: inherit; font-size: 12px; line-height: 1; padding: 3px 9px; cursor: pointer;
+  background: transparent; color: var(--ink-dim); border: 0;
+}
+.skins button + button { border-left: 1px solid var(--line); }
+.skins button:hover { color: var(--ink); background: var(--bg); }
+.skins button[aria-pressed="true"] { background: var(--amber); color: #000; font-weight: 700; }
+.skins button:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
 .statusbar span:first-child a { margin: 0 8px 0 0; color: var(--green); }
 
 /* ---------- latest / player ---------- */

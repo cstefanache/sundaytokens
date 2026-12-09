@@ -6,6 +6,20 @@
 // so the physics behaves like the applet did, quirks included.
 
 import { LEVELS } from "./levels.js";
+import { createModern } from "./modern.js";
+
+// ---------- skins ----------
+// "classic" is the applet as it was; "modern" only changes how the same state is drawn
+// and adds sound and feedback. The physics never knows which one is on.
+const SKIN_KEY = "skin:sandie4k";
+let skin = "classic";
+try { skin = localStorage.getItem(SKIN_KEY) || skin; } catch {}
+skin = new URLSearchParams(location.search).get("skin") || skin;
+const modern = createModern();
+const emit = (type, data = {}) => { if (skin === "modern") modern.event(type, data); };
+addEventListener("message", (e) => {
+  if (e.origin === location.origin && e.data && typeof e.data.skin === "string") skin = e.data.skin;
+});
 
 const W = 300, H = 250;
 const BW = W + 3, BH = H + 60; // buffer size, as in the applet
@@ -111,6 +125,7 @@ function step() {
       const n = s.spawned++;
       px[n] = s.src[0]; py[n] = s.src[1];
       vx[n * 3] = vy[n * 3] = 0;
+      emit("spawn");
     }
     for (let i = 0; i < s.spawned; i++) if (grain(i)) break;
   } else if (s.cmd === 4 && s.lineStart) {
@@ -182,12 +197,14 @@ function grain(i) {
   const [gx, gy] = s.goal;
   if (x >= gx - 1 && x <= gx + 3 && y >= gy - 1 && y <= gy + 3) {
     x = 1; y = 1; s.saved++;
+    emit("saved", { n: s.saved, need: s.need });
   }
   px[i] = x; py[i] = y;
 
   if (s.need - s.saved === 0) { // level done
     s.cmd = -1;
     s.level = (s.level + 1) % LEVELS.length;
+    emit("level", { level: s.level, goal: s.goal });
     return true;
   }
   set(x, y, BLUE);
@@ -213,6 +230,12 @@ function text(str, x, y, color) {
 }
 
 function draw() {
+  if (skin === "modern") {
+    modern.draw({ ctx, canvas, s, px, py, k: scale, ox, oy, W, H, levels: LEVELS.length });
+    canvas.style.cursor = modern.cursor(s);
+    return;
+  }
+  canvas.style.cursor = "crosshair";
   offCtx.putImageData(img, 0, 0);
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -254,19 +277,28 @@ canvas.addEventListener("pointermove", (e) => { s.mouse = toGame(e); });
 canvas.addEventListener("pointerdown", (e) => {
   const [x, y] = (s.mouse = toGame(e));
   canvas.setPointerCapture(e.pointerId);
-  if (x > 260 && x < 295 && y > 240 && y < 255 && s.running !== 1) return void (s.running = 1);
-  if (x > 10 && x < 40 && y > 240 && y < 255) return void (s.cmd = -1);
-  if (x > 10 && x < 40 && y > 255 && y < 270) return void (s.running = 5);
-  if (x > 150 && x < 185 && y > 240 && y < 255) return void (s.cmd = 2);
-  if (x > 150 && x < 185 && y > 255 && y < 270) return void (s.cmd = 3);
-  if (!inField(x, y) || s.running === 1) return;
+  if (skin === "modern" && modern.pointer(x, y)) return;
+  if (x > 260 && x < 295 && y > 240 && y < 255) {
+    if (s.running !== 1) { s.running = 1; emit("start"); }
+    return;
+  }
+  if (x > 10 && x < 40 && y > 240 && y < 255) { s.cmd = -1; emit("clear"); return; }
+  if (x > 10 && x < 40 && y > 255 && y < 270) { s.running = 5; emit("stop"); return; }
+  if (x > 150 && x < 185 && y > 240 && y < 255) { s.cmd = 2; emit("tool", { tool: "fan" }); return; }
+  if (x > 150 && x < 185 && y > 255 && y < 270) { s.cmd = 3; emit("tool", { tool: "line" }); return; }
+  if (!inField(x, y)) return;
+  if (s.running === 1) return void emit("deny", { what: "running" });
 
   if (s.cmd === 4) { // second click of a click-click line
     commitLine(x, y);
-  } else if (s.cmd === 2 && s.fans.length < s.fansMax) {
-    s.fans.push([x, y, 0]);
-  } else if (s.cmd === 3 && s.lines.length < s.linesMax) {
-    s.lineStart = [x, y]; s.cmd = 4; s.downAt = [x, y];
+  } else if (s.cmd === 2) {
+    if (s.fans.length < s.fansMax) { s.fans.push([x, y, 0]); emit("fan", { x, y }); }
+    else emit("deny", { what: "fan" });
+  } else if (s.cmd === 3) {
+    if (s.lines.length < s.linesMax) { s.lineStart = [x, y]; s.cmd = 4; s.downAt = [x, y]; }
+    else emit("deny", { what: "line" });
+  } else {
+    emit("deny", { what: "tool" });
   }
 });
 
@@ -279,7 +311,7 @@ canvas.addEventListener("pointerup", (e) => {
 
 function commitLine(x, y) {
   const [x0, y0] = s.lineStart;
-  if (x !== x0 || y !== y0) s.lines.push([x0, y0, x, y]);
+  if (x !== x0 || y !== y0) { s.lines.push([x0, y0, x, y]); emit("line", { x0, y0, x1: x, y1: y }); }
   s.lineStart = null; s.cmd = 3;
 }
 
