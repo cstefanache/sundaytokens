@@ -1,6 +1,6 @@
 ---
 title: "Sandie4K"
-date: 2026-12-13
+date: 2026-12-09
 description: "Guide falling sand into the red goal with lines and fans. A 2011 Java4K entry, brought back to the browser."
 tags: ["game", "puzzle", "falling-sand", "java4k", "port"]
 popularity: 10
