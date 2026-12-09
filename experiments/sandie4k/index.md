@@ -5,8 +5,11 @@ description: "Guide falling sand into the red goal with lines and fans. A 2011 J
 tags: ["game", "puzzle", "falling-sand", "java4k", "port"]
 popularity: 10
 aspect: "1/1"
-# Looks the player can switch between; the first one is the default.
-skins: ["classic", "modern"]
+# Looks the game can switch between, one Experiment tab each; the first one is the default.
+# id is what the game gets (?skin=, postMessage), label names the tab.
+skins:
+  - { id: classic, label: "Classic" }
+  - { id: modern, label: "Remastered" }
 motivation: >
   In 2011 I wanted to see how much physics I could squeeze into 4 KB of Java.
   Sandie4K was the answer: falling-sand grains that bounce, slide and get blown
@@ -27,10 +30,10 @@ spout runs dry.
   need, and how many are left in the spout.
 - When one grain is left to save, the game drops into slow motion.
 
-## Classic or modern
+## Classic or remastered
 
-Use the **classic / modern** switch under the game to change its look. **Classic** looks
-like the 2011 applet. **Modern** shows the exact same simulation as a neon CRT toy, with
+The two Experiment tabs run the same game in two looks. **Classic** looks like the 2011
+applet. **Remastered** shows the exact same simulation as a neon CRT toy, with
 glowing walls, spinning fans with visible airflow, and sand-coloured grains. It also adds
 feedback the original never had:
 
