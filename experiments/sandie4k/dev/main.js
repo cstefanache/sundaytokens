@@ -178,10 +178,18 @@ function grain(i) {
     x += vx[k + 1];
   }
 
-  if (!below && vx[k] <= 0 && vy[k] <= 0) { // resting: try to slide off a slope
-    if (Math.random() > 0.5) {
-      if (dr && right) { vx[k] = 5; vx[k + 1] = 1; }
-    } else if (dl && left) { vx[k] = 5; vx[k + 1] = -1; }
+  // Resting: try to slide off a slope. The applet only looked one pixel down-left/right,
+  // so on any line a bit shallower than 45° a grain could stop on a 2-pixel flat step and
+  // every grain after it piled up behind. Also looking two pixels out lets sand flow down
+  // slopes to about 27° while flat floors still hold their piles.
+  if (!below && vx[k] <= 0 && vy[k] <= 0) {
+    const X = px[i], Y = py[i];
+    const canL = left && (dl || (get(X - 2, Y) === WHITE && get(X - 2, Y + 1) === WHITE));
+    const canR = right && (dr || (get(X + 2, Y) === WHITE && get(X + 2, Y + 1) === WHITE));
+    if (canL || canR) {
+      vx[k] = 5;
+      vx[k + 1] = canL && canR ? (Math.random() > 0.5 ? 1 : -1) : canL ? -1 : 1;
+    }
   }
 
   for (const f of s.fans) { // fans push grains away from their hub
@@ -209,6 +217,26 @@ function grain(i) {
   }
   set(x, y, BLUE);
   return false;
+}
+
+// ---------- debug hook (?debug): drive the simulation from the console ----------
+if (new URLSearchParams(location.search).has("debug")) {
+  globalThis.__sandie = {
+    s, px, py, step,
+    // grains sitting inside a wall pixel (they can never move again)
+    embedded() {
+      const save = buf.slice();
+      buf.set(bg);
+      for (const l of s.lines) line(l[0], l[1], l[2], l[3], DARK);
+      let n = 0;
+      for (let i = 0; i < s.spawned; i++) {
+        if (px[i] === 1 && py[i] === 1) continue;
+        if (buf[py[i] * BW + px[i]] !== WHITE) n++;
+      }
+      buf.set(save);
+      return n;
+    },
+  };
 }
 
 // ---------- display ----------

@@ -25,6 +25,9 @@ click events for every click.
 
 The JavaScript version keeps the original approach. Collision checks read pixels from a
 software framebuffer, the level data is copied byte for byte, and the simulation still
-runs at the applet's fixed 3 ms tick. I made three small changes. Lines are drawn by
+runs at the applet's fixed 3 ms tick. I made four small changes. Lines are drawn by
 dragging, where the original relied on that event-ordering trick. The last level loops
-back to the first instead of crashing. And there's a level counter in the corner.
+back to the first instead of crashing. There's a level counter in the corner. And sand
+now flows down slopes a little shallower than 45°: the applet only checked the pixel
+diagonally below a resting grain, so one grain stopping on a 2-pixel step of a drawn
+line would make everything behind it pile up.
