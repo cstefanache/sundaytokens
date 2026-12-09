@@ -30,6 +30,9 @@ tags: []
 popularity: 0
 # Aspect ratio of the player window on the site.
 aspect: "16/10"
+# Why this experiment? Shown in its own panel under the player.
+motivation: >
+  What made you want to build this.
 ---
 
 Notes about how it works, what you tried, what surprised you.

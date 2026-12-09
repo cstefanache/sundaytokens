@@ -168,7 +168,8 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
 .prose pre code { padding: 0; }
 .prose img { max-width: 100%; }
 .prose blockquote { border-left: 4px solid var(--pink); margin: 0; padding-left: 14px; color: var(--ink-dim); }
-.notes { margin-top: 24px; }
+.notes, .motivation { margin-top: 24px; }
+.motivation .window-body { border-left: 4px solid var(--pink); }
 .pager { display: flex; justify-content: space-between; gap: 12px; margin: 10px 0 40px; }
 
 /* ---------- footer ---------- */

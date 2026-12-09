@@ -8,6 +8,13 @@
 
   {{ partial "player.html" . }}
 
+  {{ with .Params.motivation }}
+  <div class="window motivation">
+    <div class="titlebar"><span>why.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
+    <div class="window-body prose">{{ . | markdownify }}</div>
+  </div>
+  {{ end }}
+
   {{ with .Content }}
   <div class="window notes">
     <div class="titlebar"><span>notes.txt</span><span class="tb-buttons" aria-hidden="true">▫▫▫</span></div>
