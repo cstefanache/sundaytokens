@@ -1,7 +1,7 @@
 {{/* The experiment running in a retro window. Context: the experiment page. */}}
 {{- $src := printf "%sprod/" .RelPermalink }}
 {{- $ar := .Params.aspect | default "16/10" | replaceRE "[^0-9/ .]" "" }}
-<div class="window player" style="{{ printf "--ar: %s" $ar | safeCSS }}">
+<div class="window player">
   <div class="titlebar">
     <span>{{ .File.ContentBaseName }}.exe — {{ .Date.Format "Mon 02 Jan 2006" | lower }}</span>
     <span class="tb-buttons" aria-hidden="true">▫▫▫</span>

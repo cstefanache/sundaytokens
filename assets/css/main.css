@@ -113,8 +113,11 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
 
 .screen { background: #000; width: 100%; position: relative; }
 .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-/* Keep the whole window (title bar, screen, status bar) inside the viewport on tall screens. */
-.player { margin-bottom: 10px; max-width: calc((100svh - 130px) * var(--ar, 16/10)); }
+/* The window is as wide as every other tab's; only the screen's height is capped so the
+   title bar, game and status bar fit in the viewport. The game centres itself in the
+   letterboxed space. */
+.player { margin-bottom: 10px; }
+.player .screen { max-height: calc(100svh - 130px); }
 .more { margin: 6px 0 40px; }
 
 /* ---------- shelves & cards ---------- */
