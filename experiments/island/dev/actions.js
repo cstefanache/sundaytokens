@@ -175,11 +175,10 @@ export function buildMenu(sim, engine, ctx) {
     else base = gatherScore(sim, p.kind, n) * (empty ? 0.2 : 0.7);
     if (def && def.needs && !ctx.inv[def.needs]) base *= 0.2;
     const score = base / (1 + path.cost / 16);
-    const age = ageWords(engine.tick - m.seen);
-    const info = p.kind === "water" ? "" : empty ? ", was empty" : `, ${amt} left`;
     const goName = `${p.kind === "water" ? p.label : itemName(p.item, sim)} ${dirName(p.ax - ctx.x, p.ay - ctx.y)}`;
     const why = p.kind === "water" ? " to drink (quenches thirst)" : FOOD[p.item] ? ` to eat ${itemName(p.item, sim)} (fixes hunger)` : "";
-    const where = `${patchLabel(p, sim)}${why}, ${Math.round(d)} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)} (seen ${age}${info})`;
+    // Distance, direction and amount are in the "I remember" list; the name has the direction.
+    const where = `${patchLabel(p, sim)}${why}${empty ? " (was empty)" : ""}`;
     if (path.cost <= ctx.left) {
       moves.push({
         kind: p.kind,
@@ -247,7 +246,7 @@ export function buildMenu(sim, engine, ctx) {
     if (!path || path.cost > ctx.left) continue;
     const unexplored = !isExplored(sim, world, tx, ty);
     const score = 0.3 + (g === "explorer" ? 1.3 : 0) + (unexplored ? 0.4 : -0.2) + (knowsWater ? 0 : 1.2 * u(n.thirst)) - path.cost / 30;
-    opts.push(opt("explore", `explore-${dirName(dx, dy)}`, `explore ${dirName(dx, dy)} (${unexplored ? "unexplored" : "already seen"})`, path.cost, score,
+    opts.push(opt("explore", `explore-${dirName(dx, dy)}`, unexplored ? "into unexplored land" : "over land I have seen", path.cost, score,
       { path: path.points }, (c) => { c.x = tx; c.y = ty; }));
   }
 
@@ -284,14 +283,27 @@ export function buildMenu(sim, engine, ctx) {
 
 export function applyOption(o, ctx) {
   if (o.type === "sleep" || o.type === "end") {
-    ctx.steps.push(o.label);
+    ctx.steps.push(o.name);
     ctx.left = 0;
     return;
   }
   ctx.left -= o.cost;
   ctx.tickAt += o.cost;
   if (o.project) o.project(ctx);
-  ctx.steps.push(o.label);
+  ctx.steps.push(o.name);
+}
+
+// What could come right after option `o`: the best few options of the menu as it would be
+// once `o` is done. Lets one model call plan two steps. Ending the turn is left out: the
+// small model picked "then wait" for almost half its answers, so it stays a full choice.
+// Sleeping is left out for the same reason.
+export function followUps(sim, engine, ctx, o) {
+  if (o.type === "end" || o.type === "sleep") return [];
+  const c = { ...ctx, inv: { ...ctx.inv }, needs: { ...ctx.needs }, steps: ctx.steps.slice() };
+  applyOption(o, c);
+  if (c.left <= 0) return [];
+  const menu = buildMenu(sim, engine, c);
+  return menu.filter((m) => m.type !== "end" && m.type !== "sleep").sort((a, b) => b.score - a.score).slice(0, CONFIG.followUps);
 }
 
 export function exploredIndex(world, x, y) {

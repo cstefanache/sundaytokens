@@ -5,45 +5,77 @@ below is one decision.
 
 ### The model
 
-Everything runs through [wllama](https://github.com/ngxson/wllama) 4.0.0, which is
-llama.cpp compiled to WebAssembly. It uses WebGPU when the browser has it and falls back
-to the CPU otherwise. Models download once and are cached in browser storage (OPFS).
+Decisions come from **Qwen3.5** in Q4_K_M quantisation (Unsloth GGUF files), run through
+[wllama](https://github.com/ngxson/wllama) 4.0.0, which is llama.cpp compiled to
+WebAssembly:
 
-**Decisions come from a decision model.** [Liquid d1-2B](https://huggingface.co/LiquidAI/d1-2B-GGUF)
-(Q4_K_M, 1.1 GB) is a "System One" model: it answers a typed question about a state in
-one forward pass and never writes text. Each decision is one *choice* question:
+- **2B** is the default, with **0.8B** for slower machines.
+- It uses WebGPU when the browser has it and falls back to the CPU otherwise.
+- Models download once and are cached in browser storage (OPFS).
+- **At most two castaways think at the same time** (two `n_parallel` slots). Castaways
+  queue for the model in turn: the oldest request goes first, and a castaway that just
+  got an answer goes to the back of the line.
 
-- the **state** is the castaway's situation in words: who they are, their needs, an
-  `Urgent:` line when a need is critical, what they carry, remember and see
-- the **options** are the menu, keyed by short names like `drink`, `eat-berries` or
-  `go-spring-north`
-- the answer is a **probability for every option**, which the inspector shows. The pick is
-  sampled from those probabilities, sharpened a little, so castaways don't all act alike
+The model never writes JSON. It answers with the short name of one option, like `drink`,
+`eat-berries` or `go-spring-north`:
 
-Labels say what an option is for: "walk to the stream to drink (quenches thirst)",
-"eat berries at the berry thicket (fixes hunger)". That made the difference. On the same
-menu, d1 chose `drink` 94% of the time for a castaway dying of thirst, and the berries 84%
-of the time for a starving one. Without those hints, it mostly followed the castaway's life
-goal and ignored hunger.
+- A grammar listing only the menu's names makes any other output impossible.
+- **It only writes as much of the name as it takes to tell the options apart.** `drink` is
+  one token. `go-roots-north` stops after `go-roots-n` when no other option starts that way.
+  That cut answers from 4.3 tokens to 2.6 on average.
+- The alternatives the model weighed at each token give the probability of every option,
+  which the inspector shows.
 
-**Qwen3.5 0.8B does the talking** (spoken lines, the nightly diary, Ask). It has its own
-queue, so talking never holds up a decision. The two models share the graphics chip, so a
-long Ask answer can take a minute.
+Writing the answer was never the slow part, though. Reading the prompt is: about 1.5 ms
+per token on the 0.8B model with WebGPU. And it can hardly be cached. Qwen3.5 is a hybrid
+model, partly recurrent, so llama.cpp can only reuse a prompt that matches exactly. Change
+the last line, or add one, and only the shared rules (186 tokens) are reused. Reordering the
+prompt so the unchanging parts come first gains nothing.
 
-**At most two castaways decide at the same time.** Castaways queue for the decision model
-in turn: the oldest request goes first, and a castaway that just got an answer goes to the
-back of the line.
+So the prompt got shorter instead:
 
-**Qwen3.5 alone** (0.8B, or 2B for fast machines) is the lighter choice, at 533 MB. It
-decides by answering with an option name. A grammar listing only the menu's names makes
-any other output impossible, and the probabilities of each token give every option a
-probability. The first version answered with a letter (`A`–`L`). The 0.8B model then
-picked "A" about half the time and barely reacted to thirst, so it answers with names.
+- Walking options no longer repeat distance, direction and amounts. The "I remember" list
+  has those once, and the option name has the direction (`go-roots-north-east`).
+- "This turn so far" lists the option names already picked, not their full labels.
+- A menu holds at most 9 options (each costs about 20 tokens), and the prompt lists the 6
+  nearest remembered places.
 
-Small models also bring word bias: Qwen likes the word "drink" whatever its thirst. So the
-menu only offers drinking and eating when they could help, and seawater only to a very
-thirsty sim. The options that make the menu are chosen by need and then shuffled, so their
-order tells the model nothing.
+A castaway's part of the prompt now averages about 380 tokens (the earlier prompts I
+measured ran 400 to 590), and a decision on the 0.8B model takes about 0.65 s. Two castaways thinking at once each take about twice
+as long, because they share the graphics chip.
+
+**One call picks two steps.** Each option on the menu lists the three best things to do
+right after it, worked out from where the castaway would be and what it would carry:
+
+```text
+- go-pond-north: walk to the pond to drink (quenches thirst) (11 pts); then: drink, rest, gather-flowers
+```
+
+The model answers `go-pond-north then drink`, with probabilities for both halves. The first
+name is written in full so the follow-up is chosen after a natural phrase. Only the
+follow-up is cut short. Most pairs are what you'd expect: walk to the spring then drink,
+walk over to Rory then talk. Ending the turn isn't offered as a follow-up. When it was,
+the 0.8B model chose "then wait" for almost half of its answers.
+
+On the same island, after warm-up, the clock ran at 1.12 ticks per second instead of 0.72:
+0.63 model calls per second planned as many steps as 0.97 calls did before.
+
+The first version answered with a single letter (`A`–`L`). Tested on the 0.8B model, that
+failed: it picked "A" about half the time, even with the menu shuffled, and barely changed
+its answer when the sim was dying of thirst. With action names it reads the options.
+
+Labels also say what an option is for: "walk to the stream to drink (quenches thirst)",
+"eat berries at the berry thicket (fixes hunger)", and a castaway in trouble gets an
+`Urgent:` line. Small models bring word bias too: Qwen likes the word "drink" whatever its
+thirst. So the menu only offers drinking and eating when they could help, and seawater
+only to a very thirsty sim. The options that make the menu are chosen by need and then
+shuffled, so their order tells the model nothing.
+
+**A decision model was tried and set aside.** [Liquid d1-2B](https://huggingface.co/LiquidAI/d1-2B-GGUF)
+is a "System One" model: it answers a choice question in one pass with a probability per
+option and writes no text. It read needs well (94% `drink` for a castaway dying of thirst)
+but added a 1.1 GB download, and with Qwen still needed for talking, the two shared the
+graphics chip and decisions got slower, not faster. The code for it stays in `llm.js`.
 
 Free text is only used for short spoken lines, the nightly diary, and answers in the Ask
 chat.
@@ -218,7 +250,7 @@ The menu is **flat**:
 - moves to places the sim remembers
 - *end turn*
 
-It's capped at about 12 options. If more are possible, the ones tied to the most urgent
+It's capped at 9 options. If more are possible, the ones tied to the most urgent
 need stay, and anything cut is shown in the inspector.
 
 ### Watching and questioning
@@ -229,6 +261,13 @@ need stay, and anything cut is shown in the inspector.
   - a day/night tint
   - campfire glow
 - **Follow mode** keeps the camera on one sim.
+- **Live tab:** a fixed-height card for each castaway, showing exactly what the model
+  wrote for it: the last eight outputs (picks like `go-wood-east then gather`, spoken
+  lines, diary entries), newest at the bottom. Answers are streamed, so the line being
+  written appears token by token. When an answer was cut short, the card also shows what
+  it stood for (`= go-wood-east then gather-wood`). Cards never change size, and only cards
+  that changed are redrawn. Streaming costs nothing measurable: the chunks come from the
+  same llama.cpp loop.
 - **Event feed:** alliances, fights, deaths, castaways, discovered lies. Click an event to jump to it.
 - **Inspector tabs:**
   - **Decisions:** every menu with its probabilities and any interrupt
@@ -238,6 +277,22 @@ need stay, and anything cut is shown in the inspector.
   until they sleep. That night it either sticks as a lesson or fades; trusting,
   dull-witted and well-rested minds keep it more often. Whispers are marked as yours in
   the inspector.
+
+### Saving the island
+
+The island is saved in `localStorage` every 10 seconds and when the page is hidden or
+closed. Opening the page again without a seed in the URL resumes it.
+
+- The terrain and the resource layout come back from the seed. The save holds what changed:
+  amounts left, fires, shelters, bodies and bands.
+- Every castaway is saved whole: needs, inventory, remembered places, relationships, diary,
+  lessons, opinions and logs. Only plans in progress are dropped, so each castaway starts a
+  fresh turn.
+- Decision history is most of a save (each menu with its odds and prompt), so only the last
+  20 decisions per castaway are kept, 3 of them with their prompt. That keeps a 13-castaway
+  island at about 440 KB. If the browser's storage is full, it saves with less history.
+- There is one save. **New island** asks first, then replaces it. A shared link with a
+  different seed starts that island fresh, and it becomes the saved one.
 
 ### Hosting note
 

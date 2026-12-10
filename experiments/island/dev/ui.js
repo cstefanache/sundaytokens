@@ -7,6 +7,7 @@ import { clock } from "./prompt.js";
 import { patchLabel } from "./actions.js";
 import { randomSeed } from "./rng.js";
 import { relWords, bandOf } from "./social.js";
+import { clearSave } from "./save.js";
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -37,6 +38,10 @@ export class UI {
     $("#add").onclick = () => { if (!e.decider) return; const s = e.addCastaway(); this.select(s); };
     $("#wreck").onclick = () => { if (e.decider) e.shipwreck(); };
     $("#newisle").onclick = () => {
+      // Only one island is kept, so a new one replaces the saved one.
+      if (e.sims.length && !confirm("Start a new island? This one, and its castaways, will be gone.")) return;
+      e.noSave = true;
+      clearSave();
       const q = new URLSearchParams(location.search);
       q.set("seed", randomSeed());
       location.search = q.toString();
@@ -171,10 +176,105 @@ export class UI {
     $("#decider").textContent = d
       ? `mind: ${d.label} · ${d.pending} queued · avg ${d.done ? Math.round(d.totalMs / d.done) : 0} ms${d.errors ? ` · ${d.errors} errors` : ""}`
       : "mind: not chosen yet";
+    if (this.tab === "live" && now - (this.lastLive || 0) > 100) {
+      this.lastLive = now;
+      this.renderLive();
+    }
     if (now - this.lastSlow > 400) {
       this.lastSlow = now;
       if (this.tab === "sim") this.renderSimTab(false);
     }
+  }
+
+  // --- Live: one steady card per castaway ----------------------------------------------
+  // Each card shows what the model is doing for that castaway right now, and keeps its last
+  // decision and last spoken line until newer ones are done, so there is time to read them.
+  // Only cards whose content changed are redrawn.
+  renderLive() {
+    const root = $("#tab-live");
+    const d = this.e.decider;
+    if (!root.dataset.wired) {
+      root.dataset.wired = "1";
+      root.innerHTML = `<p class="hint lv-sum"></p><div class="lv-cards"></div>`;
+      this.liveCards = new Map();
+      root.onclick = (ev) => {
+        const el = ev.target.closest("[data-sim]");
+        const s = el && this.e.simById(+el.dataset.sim);
+        if (s) { this.select(s); if (s.alive) { this.r.cam.x = s.x; this.r.cam.y = s.y; } }
+      };
+    }
+    const sum = root.querySelector(".lv-sum"), box = root.querySelector(".lv-cards");
+    if (!d || !d.live) {
+      sum.textContent = "Pick a model to watch the castaways think. Without one they choose by need, instantly.";
+      box.innerHTML = "";
+      this.liveCards.clear();
+      return;
+    }
+    const now = performance.now();
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    // A short label for what a line was: "step 3", "to Rory", "diary"…
+    const tagOf = (what) => {
+      let m;
+      if ((m = /step (\d+)/.exec(what))) return `step ${m[1]}`;
+      if ((m = /^answering (.+)'s offer/.exec(what))) return `reply to ${m[1]}`;
+      if ((m = /^speaking (to .+)/.exec(what))) return m[1];
+      if (/diary/.test(what)) return "diary";
+      if (/question/.test(what)) return "to you";
+      return what;
+    };
+    const jobs = new Map();
+    for (const l of d.live.values()) {
+      const cur = jobs.get(l.simId);
+      // Show the job being worked on; otherwise the one that has waited longest.
+      if (!cur || (cur.state === "queued" && (l.state !== "queued" || l.t0 < cur.t0))) jobs.set(l.simId, l);
+    }
+    const thinking = [...d.live.values()].filter((l) => l.state !== "queued").length;
+    const waiting = [...d.live.values()].filter((l) => l.state === "queued").length;
+    sum.textContent = `${thinking} of ${d.parallel} thinking · ${waiting} waiting in line${this.e.paused ? " · paused" : ""}. Click a card to follow that castaway.`;
+
+    const sims = this.e.sims.slice().sort((a, b) => (b.alive - a.alive) || a.name.localeCompare(b.name));
+    for (const sim of sims) {
+      const l = jobs.get(sim.id);
+      // The card is a fixed-height log of what the model wrote for this castaway, newest
+      // at the bottom; the line being written now streams in with a caret.
+      const lines = (d.history.get(sim.id) || []).map((h) => {
+        const tag = esc(tagOf(h.what));
+        const meant = h.meant && h.meant !== h.raw ? ` <span class="lv-meant">= ${esc(h.meant)}</span>` : "";
+        return `<div class="lv-line ${h.kind}"><span class="lv-tag">${tag}</span><span class="lv-txt">${esc(h.raw) || "<i>(nothing)</i>"}${meant}</span></div>`;
+      });
+      let state;
+      if (!sim.alive) state = `died of ${sim.diedOf}`;
+      else if (!l) state = sim.status;
+      else if (l.state === "queued") state = `waiting in line · ${secs(now - l.t0)}`;
+      else {
+        const tag = esc(tagOf(l.what));
+        if (l.state === "reading") {
+          state = `reading its prompt${l.total ? ` · ${Math.round((100 * l.read) / l.total)}%` : ""}`;
+          lines.push(`<div class="lv-line ${l.kind} now"><span class="lv-tag">${tag}</span><span class="lv-txt"><span class="caret">▌</span></span></div>`);
+        } else {
+          state = `writing · ${secs(now - l.started)}`;
+          lines.push(`<div class="lv-line ${l.kind} now"><span class="lv-tag">${tag}</span><span class="lv-txt">${esc(l.text)}<span class="caret">▌</span></span></div>`);
+        }
+      }
+      if (!lines.length) lines.push(`<div class="lv-line"><span class="lv-tag"></span><span class="lv-txt"><i>nothing generated yet</i></span></div>`);
+      const busy = l && l.state !== "queued" ? " busy" : "";
+      const html = `<div class="lv-h"><i class="sw" style="background:${sim.colors.body}"></i><b>${esc(sim.name)}</b><span>${esc(state)}</span></div><div class="lv-log">${lines.join("")}</div>`;
+
+      let el = this.liveCards.get(sim.id);
+      if (!el) {
+        el = document.createElement("div");
+        el.dataset.sim = sim.id;
+        this.liveCards.set(sim.id, el);
+      }
+      const cls = `lv${busy}${sim.alive ? "" : " dead"}`;
+      if (el.className !== cls) el.className = cls;
+      if (el._html !== html) { el._html = html; el.innerHTML = html; }
+    }
+    // Keep the cards in order without rebuilding them.
+    sims.forEach((sim, i) => {
+      const el = this.liveCards.get(sim.id);
+      if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+    });
   }
 
   renderSimTab(full) {
@@ -333,12 +433,16 @@ export class UI {
       const pct = Math.round(p * 100);
       return `<div class="opt ${m.name === d.name ? "chosen" : ""}"><span class="bar"><i style="width:${Math.max(1, pct)}%"></i></span><span class="p">${pct}%</span><span class="t"><b>${esc(m.name)}</b> ${esc(m.label)}${m.cost ? ` <small>(${m.cost})</small>` : ""}</span></div>`;
     }).join("");
+    const then = d.then && d.thenMenu ? `<div class="dec-then">then, in the same answer:</div>` + d.thenMenu.map((m) => {
+      const pct = Math.round((d.thenProbs[m.name] || 0) * 100);
+      return `<div class="opt ${m.name === d.then ? "chosen" : ""}"><span class="bar"><i style="width:${Math.max(1, pct)}%"></i></span><span class="p">${pct}%</span><span class="t"><b>${esc(m.name)}</b> ${esc(m.label)}${m.cost ? ` <small>(${m.cost})</small>` : ""}</span></div>`;
+    }).join("") : "";
     const cut = d.cut && d.cut.length ? `<details><summary>${d.cut.length} option(s) left off the menu</summary><ul>${d.cut.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></details>` : "";
     return `<div class="dec">
       ${d.reply ? `<div class="dec-r">reply: ${esc(d.reply)}</div>` : ""}
       <div class="dec-h">day ${e.dayAt(d.tick)} ${clock(e, d.tick)} · ${d.reply ? "answer to an offer" : `turn ${d.turn} step ${d.step} · ${d.left}/${d.budget} pts`} · ${d.ms} ms${d.invalid ? ` · <b>invalid answer${d.raw ? `: ${esc(d.raw)}` : ""}</b>` : ""}</div>
-      ${opts}${cut}
-      <details><summary>prompt</summary><pre>${esc(d.prompt)}</pre></details>
+      ${opts}${then}${cut}
+      ${d.prompt ? `<details><summary>prompt</summary><pre>${esc(d.prompt)}</pre></details>` : ""}
     </div>`;
   }
 

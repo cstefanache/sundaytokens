@@ -13,7 +13,11 @@ export const CONFIG = {
   baseBudget: 25,       // action points (ticks of free roaming) per turn before condition modifiers
   minBudget: 12,
   maxBudget: 35,
-  menuMax: 12,          // options in a decision menu, "end turn" included
+  menuMax: 9,           // options in a decision menu, "end turn" included (each costs ~20 prompt tokens)
+  saveEveryMs: 10000,   // how often the island is saved to localStorage
+  twoStep: true,        // the model picks an option and what to do right after it, in one call
+  followUps: 3,         // "then" choices listed per option
+  promptPlaces: 6,      // remembered places listed in a decision prompt, nearest first
   shuffleMenu: true,    // random option order; listed first = picked more often by small models
   maxTripPoints: 60,    // how far (in points) a sim plans "head toward" trips to remembered places
 
@@ -32,7 +36,6 @@ export const CONFIG = {
   llmParallel: 2,       // wllama slots: at most this many castaways decide at the same time
   llmContext: 8192,     // KV cache shared by all slots (a decision prompt is ~600 tokens)
   llmTemperature: 0.8,  // sampling temperature for the action-name pick
-  llmMaxTokens: 12,     // longest action name, in tokens
   voiceParallel: 2,     // slots for the talking model when a decision model picks actions
   d1Temperature: 0.5,   // decision model: sample from its probabilities sharpened by this
   d1Batch: 2048,        // decision model batch: a castaway's whole state must fit in it

@@ -35,7 +35,7 @@ export function pickDecider(root, preset) {
     const threads = navigator.hardwareConcurrency || 1;
     const isolated = self.crossOriginIsolated;
     const known = MODELS.some((m) => m.id === last) ? last : null;
-    const suggest = known || (gpu ? MODELS[0].id : MODELS[1].id);
+    const suggest = known || (gpu || threads >= 8 ? MODELS[1].id : MODELS[0].id);
 
     const cards = MODELS.map((m) => {
       const parts = m.parts ? Object.values(m.parts) : [m];
@@ -52,7 +52,7 @@ export function pickDecider(root, preset) {
     root.innerHTML = `
       <div class="picker-box">
         <h2>Who thinks for the castaways?</h2>
-        <p>Every move is picked by a small model running <b>in this browser</b>. Nothing is sent to a server.</p>
+        <p>Every move is picked by a small language model running <b>in this browser</b>. Nothing is sent to a server.</p>
         <div class="models">${cards}</div>
         <p class="dev">
           ${gpu ? "WebGPU available: the model runs on your graphics chip." : "No WebGPU: the model runs on the CPU (slower)."}

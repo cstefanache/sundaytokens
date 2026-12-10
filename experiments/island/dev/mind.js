@@ -77,7 +77,7 @@ export function speak(engine, sim, target, kind, act, vars = {}) {
     if (target.alive) addLog(target, engine.tick, `${sim.name} said: "${text}"`, 0.35);
   };
   if (textBusy(engine) || !engine.decider.text) { deliver(fallback); return; }
-  engine.decider.text({ simId: sim.id, messages, maxTokens: CONFIG.speechTokens, fallback }).then(deliver);
+  engine.decider.text({ simId: sim.id, what: `speaking to ${target.name}`, messages, maxTokens: CONFIG.speechTokens, fallback }).then(deliver);
 }
 
 // --- whispers --------------------------------------------------------------------------
@@ -207,7 +207,7 @@ export function consolidate(engine, sim) {
     addLog(sim, engine.tick, `slept and sorted my memories (sleep ${Math.round(q * 100)}%)`, 0.1);
   };
   if (!engine.decider.text) { apply(fallbackText); return; }
-  engine.decider.text({ simId: sim.id, messages, maxTokens: CONFIG.notesTokens, fallback: fallbackText }).then(apply);
+  engine.decider.text({ simId: sim.id, what: "writing the night's diary", messages, maxTokens: CONFIG.notesTokens, fallback: fallbackText }).then(apply);
 }
 
 export function parseNotes(text) {
@@ -273,5 +273,5 @@ export function ask(engine, sim, question) {
   };
   if (!sim.alive) return Promise.resolve(done("…"));
   if (!engine.decider || !engine.decider.text) return Promise.resolve(done(fallback));
-  return engine.decider.text({ simId: sim.id, messages, maxTokens: CONFIG.askTokens, fallback }, true).then(done);
+  return engine.decider.text({ simId: sim.id, what: "answering your question", messages, maxTokens: CONFIG.askTokens, fallback }, true).then(done);
 }

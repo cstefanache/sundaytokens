@@ -8,7 +8,7 @@
 import { CONFIG, D } from "./config.js";
 import { RES, FOOD, RECIPES, itemName, T } from "./data.js";
 import { createSim, computeBudget, remember, addLog, capacity, carried } from "./sim.js";
-import { buildMenu, applyOption, newPlanCtx, exploredIndex, patchLabel } from "./actions.js";
+import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabel } from "./actions.js";
 import { buildPrompt, buildReplyPrompt } from "./prompt.js";
 import { alongPath, dijkstra, pathTo } from "./path.js";
 import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue } from "./social.js";
@@ -323,11 +323,12 @@ export class Engine {
     const ctx = tr.ctx;
     if (ctx.left <= 0) { tr.planning = false; return; }
     const menu = buildMenu(sim, this, ctx);
+    if (CONFIG.twoStep && this.decider.twoStep) for (const o of menu) o.next = followUps(sim, this, ctx, o);
     const prompt = buildPrompt(sim, this, ctx, menu);
     tr.pending = true;
     const id = tr.id;
     const asked = this.tick;
-    this.decider.decide({ simId: sim.id, prompt, options: menu.map((o) => ({ name: o.name, label: o.label, cost: o.cost, score: o.score })) })
+    this.decider.decide({ simId: sim.id, what: `turn ${tr.no}, step ${ctx.steps.length + 1} · ${ctx.left}/${ctx.budget} pts`, prompt, options: menu.map((o) => ({ name: o.name, label: o.label, cost: o.cost, score: o.score, then: o.next ? o.next.map((n) => n.name) : null })) })
       .then((res) => {
         if (!sim.alive || !sim.turn || sim.turn.id !== id) return;
         this.onDecision(sim, menu, prompt, res, asked);
@@ -352,9 +353,10 @@ export class Engine {
       cut: menu.cut,
       probs: res.probs || {},
       name: o.name,
+      then: null,
       raw: res.raw || null,
       invalid,
-      ms: res.ms,
+      ms: res.ms, waitMs: res.waitMs,
       decider: this.decider.name,
       prompt,
     });
@@ -368,6 +370,23 @@ export class Engine {
     }
     applyOption(o, ctx);
     tr.steps.push(o.step);
+    // The step chosen to follow it, in the same answer.
+    const o2 = res.then && o.next ? o.next.find((n) => n.name === res.then) : null;
+    if (o2 && ctx.left > 0) {
+      const d = sim.decisions[sim.decisions.length - 1];
+      d.then = o2.name;
+      d.thenMenu = o.next.map((n) => ({ name: n.name, label: n.label, cost: n.cost }));
+      d.thenProbs = res.thenProbs || {};
+      if (o2.type === "end") {
+        if (ctx.left > 0) tr.steps.push({ type: "wait", label: "wait and rest", cost: ctx.left });
+        applyOption(o2, ctx);
+        tr.planning = false;
+        return;
+      }
+      applyOption(o2, ctx);
+      tr.steps.push(o2.step);
+      if (o2.type === "sleep") { tr.planning = false; return; }
+    }
     if (o.type === "sleep" || ctx.left <= 0) tr.planning = false;
     else this.plan(sim);
   }
@@ -687,7 +706,7 @@ export class Engine {
     const ctx = { ...newPlanCtx(to, this), reply: true };
     const prompt = buildReplyPrompt(to, this, ctx, text, menu);
     const asked = this.tick;
-    this.decider.decide({ simId: to.id, prompt, options: menu.map((m) => ({ name: m.name, label: m.label, cost: 0, score: m.score })) }, true)
+    this.decider.decide({ simId: to.id, what: `answering ${from.name}'s offer`, prompt, options: menu.map((m) => ({ name: m.name, label: m.label, cost: 0, score: m.score })) }, true)
       .then((res) => this.onReply(offer, from, to, menu, prompt, text, res, asked));
     return offer;
   }
@@ -699,7 +718,7 @@ export class Engine {
     to.decisions.push({
       tick: this.tick, asked, turn: to.turnNo, step: "reply", budget: 0, left: 0,
       menu: menu.map((m) => ({ name: m.name, label: m.label, cost: 0 })), cut: [],
-      probs: res.probs || {}, name: pick.name, raw: res.raw || null, invalid, ms: res.ms,
+      probs: res.probs || {}, name: pick.name, raw: res.raw || null, invalid, ms: res.ms, waitMs: res.waitMs,
       decider: this.decider.name, prompt, reply: text,
     });
     if (to.decisions.length > CONFIG.decisionsKept) to.decisions.shift();

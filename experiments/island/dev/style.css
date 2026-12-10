@@ -144,3 +144,24 @@ form.askf { display: flex; gap: 4px; margin: 6px 0; }
 .ev-fight, .ev-theft, .ev-lie { color: var(--pink); }
 .ev-band, .ev-trade, .ev-social { color: #8fd3ff; }
 .ev-whisper { color: #c9b6ff; }
+
+.dec-then { margin: 4px 0 2px; font-size: 11px; opacity: 0.7; }
+
+/* Live tab: fixed-height cards, each a log of what the model wrote */
+#tab-live i.sw { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: middle; }
+.lv-sum { margin: 4px 0 8px; }
+.lv { height: 148px; box-sizing: border-box; display: flex; flex-direction: column; border: 1px solid #ffffff1c; padding: 6px 9px; margin-bottom: 7px; cursor: pointer; overflow: hidden; }
+.lv.busy { border-color: #f0b42999; }
+.lv.dead { opacity: 0.45; }
+.lv-h { flex: none; display: flex; gap: 6px; align-items: baseline; }
+.lv-h span { margin-left: auto; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.lv-log { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; margin-top: 4px; }
+.lv-line { display: grid; grid-template-columns: 78px 1fr; gap: 8px; line-height: 1.45; }
+.lv-tag { color: var(--dim); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 2px; }
+.lv-txt { color: #f0b429; overflow-wrap: anywhere; }
+.lv-line.text .lv-txt { color: #d9c2ff; }
+.lv-line:not(.now) .lv-txt { opacity: 0.8; }
+.lv-line.now .lv-txt { opacity: 1; font-weight: bold; }
+.lv-meant { color: var(--dim); font-weight: normal; font-size: 11px; }
+.lv .caret { animation: blink 0.8s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }

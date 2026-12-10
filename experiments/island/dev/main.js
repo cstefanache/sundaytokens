@@ -1,5 +1,6 @@
 // Island of Small Minds: wires world, engine, decider, renderer and UI together.
 // URL options: ?seed=reef-1234&size=128&sims=8&model=stub|qwen3.5-0.8b|qwen3.5-2b
+// The island is saved in localStorage; opening the page without a seed resumes it.
 
 import { CONFIG, applySize } from "./config.js";
 import { generateWorld } from "./world.js";
@@ -8,9 +9,18 @@ import { Renderer } from "./render.js";
 import { UI } from "./ui.js";
 import { randomSeed } from "./rng.js";
 import { pickDecider } from "./picker.js";
+import { readSave, writeSave, restore } from "./save.js";
 
 const q = new URLSearchParams(location.search);
+const saved = readSave();
 let seed = q.get("seed");
+if (!seed && saved) {
+  // Coming back: carry on with the saved island.
+  seed = saved.seed;
+  q.set("seed", seed);
+  if (saved.N !== CONFIG.size) q.set("size", saved.N);
+  history.replaceState(null, "", `${location.pathname}?${q}`);
+}
 if (!seed) {
   seed = randomSeed();
   q.set("seed", seed);
@@ -24,6 +34,7 @@ if (sims >= 0 && sims <= 200) CONFIG.startSims = sims;
 const world = generateWorld(seed, CONFIG.size);
 const engine = new Engine(world, null);
 engine.paused = true;
+const resumed = !!(saved && restore(engine, saved));
 const renderer = new Renderer(document.getElementById("view"), document.getElementById("mini"), engine);
 const ui = new UI(engine, renderer);
 engine.onTick = () => { renderer.overlayDirty = true; };
@@ -46,10 +57,19 @@ requestAnimationFrame(frame);
 
 pickDecider(document.getElementById("picker"), q.get("model")).then((decider) => {
   engine.decider = decider;
-  for (let i = 0; i < CONFIG.startSims; i++) engine.addCastaway(null, null, true);
-  if (CONFIG.startSims) engine.emit("castaway", `${CONFIG.startSims} castaways washed ashore`, null);
+  if (resumed) {
+    engine.emit("castaway", `You came back: day ${engine.dayAt(engine.tick)}, ${engine.alive} castaways alive`, null);
+  } else {
+    for (let i = 0; i < CONFIG.startSims; i++) engine.addCastaway(null, null, true);
+    if (CONFIG.startSims) engine.emit("castaway", `${CONFIG.startSims} castaways washed ashore`, null);
+  }
   engine.paused = false;
   ui.syncButtons();
+  // Save every few seconds while it runs, and when the page is closed or hidden.
+  const save = () => { if (engine.decider && !engine.noSave) writeSave(engine); };
+  setInterval(save, CONFIG.saveEveryMs);
+  addEventListener("pagehide", save);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
 });
 
 // Handy for poking at the simulation from the console.

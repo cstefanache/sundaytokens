@@ -5,6 +5,7 @@ import { GOALS, NAMES, SKIN, TRAITS, TRAIT_WORDS, TOOLS, backstory } from "./dat
 import { RES } from "./data.js";
 
 let nextId = 1;
+export function setNextSimId(n) { nextId = Math.max(nextId, n); }
 
 export function createSim(rng, x, y, tick, takenNames) {
   const traits = {};

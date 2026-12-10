@@ -6,9 +6,9 @@ tags: ["simulation", "llm", "agents", "wasm", "webgpu"]
 popularity: 0
 aspect: "16/10"
 intro: |
-  Every castaway on this island is steered by small models that run **in your browser**: **Liquid d1**, a decision model, picks every action, and **Qwen3.5** does the talking.
+  Every castaway on this island is steered by **Qwen3.5**, a small language model that runs **in your browser**.
 
-  1. Pick a mind (**d1 + Qwen3.5** for machines with WebGPU, **Qwen3.5 0.8B** alone for slower ones) and wait for it to download once.
+  1. Pick a model (**2B** for fast machines, **0.8B** for slower ones) and wait for it to download once.
   2. Add castaways, then watch. Click a sim to see its decisions, memories and diary.
   3. Use **Ask** to question a sim, or **Whisper** to plant a thought in its head.
 motivation: >
@@ -19,14 +19,20 @@ motivation: >
 
 Castaways wash up on a small island with scarce fresh water, berries that grow back and
 very little flint. Each sim has traits, needs and a life goal. At the start of every turn
-it gets a budget of action points, and the model picks one action at a time from a short
-menu until the budget runs out.
+it gets a budget of action points, and the model picks actions from a short menu, an
+action and what to do right after it, until the budget runs out.
 
 - **Scroll** to zoom, **drag** to pan, and click the minimap to jump.
 - **Click a sim** to open the inspector:
   - **Decisions:** each menu the sim saw, with the model's probability for every option.
   - **Memory:** the raw day log next to what the sim kept after sleeping.
   - **Ask:** chat with the sim in character.
+- The **Live** tab has a fixed card for each castaway: a running log of exactly what the
+  model wrote for it (its picks, spoken lines and diary), with the line being written
+  now streaming in at the bottom.
 - **Whisper** plants a thought. The sim may believe it, doubt it or forget it overnight.
 - **Add castaway** or **Shipwreck** brings new sims ashore.
-- **New island** rolls a fresh seed. The seed is in the URL, so you can share an island.
+- **Your island is saved in this browser.** Come back later and it carries on where you
+  left it, castaways, memories and all.
+- **New island** rolls a fresh seed and replaces the saved one. The seed is in the URL, so
+  you can share an island: whoever opens it gets that island fresh.

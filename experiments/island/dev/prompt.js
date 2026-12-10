@@ -18,7 +18,7 @@ Rules of thumb:
 - Places you only remember may have changed since you saw them.
 - Other castaways remember how you treat them. Friends share, help and defend each other.
 - Act like your character: your traits, your life goal and your feelings about people matter.
-Answer with the name of one option only, exactly as written before the colon.`;
+Answer with the name of one option, exactly as written before the colon. If that option lists "then:" choices, add " then " and one of them: what you will do right after it.`;
 
 export function clock(engine, tick) {
   const h = engine.hourAt(tick);
@@ -50,7 +50,7 @@ function describe(sim, engine, ctx) {
   if (urgent.length) lines.push(`Urgent: ${urgent.join("; ")}.`);
   const inv = Object.entries(ctx.inv).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${itemName(k, sim)}`);
   lines.push(`Carrying: ${inv.length ? inv.join(", ") : "nothing"}.`);
-  if (!ctx.reply) lines.push(`Action points left this turn: ${ctx.left} of ${ctx.budget}.`);
+  if (!ctx.reply) lines.push(`Points left this turn: ${ctx.left} of ${ctx.budget}.`);
 
   // What stayed with me after sleeping, and what just happened.
   const m = sim.mem;
@@ -67,14 +67,17 @@ function describe(sim, engine, ctx) {
   const mem = [...sim.places.values()]
     .map((pm) => ({ m: pm, p: world.patches[pm.id] }))
     .sort((a, b) => Math.hypot(a.p.ax - ctx.x, a.p.ay - ctx.y) - Math.hypot(b.p.ax - ctx.x, b.p.ay - ctx.y))
-    .slice(0, 8);
+    .slice(0, CONFIG.promptPlaces);
   lines.push("");
   lines.push("I remember:");
   if (!mem.length) lines.push("- nothing yet, this place is new to me");
   for (const { m: pm, p } of mem) {
     const d = Math.round(Math.hypot(p.ax - ctx.x, p.ay - ctx.y));
     const told = pm.toldBy != null ? `, ${engine.sims.find((o) => o.id === pm.toldBy)?.name || "someone"} told me` : "";
-    lines.push(`- ${patchLabel(p, sim)} ${d} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)}, seen ${ageWords(engine.tick - pm.seen)}${told}`);
+    const age = engine.tick - pm.seen, amt = Math.floor(pm.amount);
+    const left = p.kind === "water" ? "" : amt <= 0 ? ", empty" : `, ${amt} left`;
+    const seen = age < 6 ? "" : `, seen ${ageWords(age)}`;
+    lines.push(`- ${patchLabel(p, sim)} ${d} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)}${left}${seen}${told}`);
   }
 
   const near = engine.sims.filter((o) => o !== sim && o.alive && Math.hypot(o.x - sim.x, o.y - sim.y) <= CONFIG.viewRadius);
@@ -90,7 +93,7 @@ function describe(sim, engine, ctx) {
 }
 
 function optionLines(menu) {
-  return menu.map((o) => `- ${o.name}: ${o.label}${o.cost ? ` (${o.cost} pts)` : ""}`);
+  return menu.map((o) => `- ${o.name}: ${o.label}${o.cost ? ` (${o.cost} pts)` : ""}${o.next && o.next.length ? `; then: ${o.next.map((n) => n.name).join(", ")}` : ""}`);
 }
 
 export function buildPrompt(sim, engine, ctx, menu) {
