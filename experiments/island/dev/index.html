@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Island of Small Minds</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Opened on its own (full screen), install the isolation worker and reload once so
+    // the model can use every CPU thread. Inside the site's iframe this can't help.
+    (function () {
+      if (self.crossOriginIsolated || window.top !== window || !("serviceWorker" in navigator)) return;
+      if (!("credentialless" in HTMLIFrameElement.prototype)) return; // browser lacks COEP credentialless
+      navigator.serviceWorker.register("coi.sw.js").then(function (reg) {
+        if (navigator.serviceWorker.controller) return;
+        var go = function () {
+          try { if (sessionStorage.getItem("coi-reload")) return; sessionStorage.setItem("coi-reload", "1"); } catch (e) {}
+          location.reload();
+        };
+        if (reg.active) go();
+        else navigator.serviceWorker.addEventListener("controllerchange", go);
+      }).catch(function () {});
+    })();
+  </script>
+  <!-- Dev only: lets the unbundled modules import wllama. The production build bundles it. -->
+  <script type="importmap">
+    { "imports": {
+      "@wllama/wllama": "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js",
+      "@wllama/wllama/esm/wasm-from-cdn.js": "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm-from-cdn.js"
+    } }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <canvas id="mini" width="128" height="128" title="minimap: click to jump"></canvas>
+    <div id="decider"></div>
+    <div id="picker" hidden></div>
+  </div>
+  <header id="hud">
+    <span class="brand">ISLAND</span>
+    <span id="clock"></span>
+    <span id="stats"></span>
+    <span class="btns">
+      <button id="pause"></button>
+      <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button><button data-speed="8">8×</button>
+      <button id="follow" title="camera follows the selected castaway (f)">follow</button>
+      <button id="add">+ castaway</button>
+      <button id="wreck">shipwreck</button>
+      <button id="newisle">new island</button>
+      <button id="side-toggle" title="show or hide the panel">☰</button>
+    </span>
+  </header>
+  <aside id="side">
+    <nav>
+      <button data-tab="sim">Castaways</button>
+      <button data-tab="events">Events</button>
+      <button data-tab="island">Island</button>
+    </nav>
+    <section id="tab-sim"></section>
+    <section id="tab-events"><p class="hint">Nothing has happened yet.</p></section>
+    <section id="tab-island"></section>
+  </aside>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

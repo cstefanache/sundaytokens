@@ -9,6 +9,7 @@
     "site": "npm run build && hugo --gc --minify"
   },
   "devDependencies": {
+    "@wllama/wllama": "4.0.0",
     "esbuild": "^0.25.0"
   }
 }

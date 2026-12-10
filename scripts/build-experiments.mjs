@@ -5,6 +5,7 @@
 //
 // Default pipeline (no package.json in dev/):
 //   dev/main.js (or index.js)  -> bundled + minified to prod/main.js (imports are followed)
+//   *.sw.js                    -> minified on its own (service workers can't be bundled)
 //   other .js files            -> skipped, they are expected to be imported by the entry
 //   *.css                      -> minified
 //   *.html                     -> comments and whitespace between tags removed
@@ -75,6 +76,13 @@ async function buildOne(slug) {
     const src = path.join(dev, rel);
     const out = path.join(prod, rel);
     const ext = path.extname(rel).toLowerCase();
+    if (rel.endsWith(".sw.js")) {
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      const { code } = await transform(fs.readFileSync(src, "utf8"), { loader: "js", minify: true });
+      fs.writeFileSync(out, code);
+      count++;
+      continue;
+    }
     if ([".js", ".ts", ".mjs"].includes(ext)) continue; // bundled into the entry
     fs.mkdirSync(path.dirname(out), { recursive: true });
     if (ext === ".css") {
