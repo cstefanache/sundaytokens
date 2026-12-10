@@ -268,6 +268,16 @@ need stay, and anything cut is shown in the inspector.
   it stood for (`= go-wood-east then gather-wood`). Cards never change size, and only cards
   that changed are redrawn. Streaming costs nothing measurable: the chunks come from the
   same llama.cpp loop.
+- **Story tab:** at each dawn the model writes a chapter about the day just ended
+  (up to 240 tokens, about 10 s on 0.8B). Its notes are the day's events (the 30 most
+  important when there are more), up to six things each castaway did from their day log,
+  one spoken line each, and the diaries written that night. The rules tell it not to
+  invent deaths, fights or finds, and to say "they" rather than guess a castaway's
+  gender; the small model still slips on both now and then. A chapter that runs out of
+  tokens ends at its last full sentence. Without a model, the chapter is the day's events
+  strung together. Chapters are not cut by the two-day history: they are the one record
+  of the whole island, saved with it, and rewritten if the page closed mid-chapter.
+  **Download** gives the story as Markdown.
 - **Event feed:** alliances, fights, deaths, castaways, discovered lies. Click an event to jump to it.
 - **Inspector tabs:**
   - **Decisions:** every menu with its probabilities and any interrupt
@@ -288,9 +298,14 @@ closed. Opening the page again without a seed in the URL resumes it.
 - Every castaway is saved whole: needs, inventory, remembered places, relationships, diary,
   lessons, opinions and logs. Only plans in progress are dropped, so each castaway starts a
   fresh turn.
-- Decision history is most of a save (each menu with its odds and prompt), so only the last
-  20 decisions per castaway are kept, 3 of them with their prompt. That keeps a 13-castaway
-  island at about 440 KB. If the browser's storage is full, it saves with less history.
+- **History covers the last two in-game days** (the Story tab's chapters are the exception): decisions, day logs, events, spoken lines
+  and the Ask chat. Anything older is dropped, in the running game and in the save. What a
+  castaway kept after sleeping (diary, lessons, opinions, places) is memory, not history,
+  and stays.
+- Decisions are most of a save (each menu with its odds), so prompts are kept only on each
+  castaway's latest three, and the options left off each menu aren't saved. Two days for 13
+  castaways comes to about 1.2 MB. If the browser's storage is full, it saves fewer days of
+  decisions.
 - There is one save. **New island** asks first, then replaces it. A shared link with a
   different seed starts that island fresh, and it becomes the saved one.
 

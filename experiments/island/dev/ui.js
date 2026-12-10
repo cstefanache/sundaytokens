@@ -71,10 +71,9 @@ export class UI {
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (Math.abs(d - pinch.d) > 40) {
-          r.zoomAt(d > pinch.d ? 1 : -1, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-          pinch.d = d;
-        }
+        // Follows the fingers, slowed to CONFIG.zoomSpeed.
+        if (d > 0 && pinch.d > 0) r.zoomBy((d / pinch.d) ** CONFIG.zoomSpeed, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        pinch.d = d;
         return;
       }
       if (!down) return;
@@ -99,7 +98,10 @@ export class UI {
     cv.addEventListener("pointercancel", (ev) => { pointers.delete(ev.pointerId); down = null; pinch = null; });
     cv.addEventListener("wheel", (ev) => {
       ev.preventDefault();
-      r.zoomAt(ev.deltaY < 0 ? 1 : -1, ev.offsetX, ev.offsetY);
+      // Smooth: a mouse-wheel notch (~100 px) zooms CONFIG.zoomSpeed of a step, and a
+      // trackpad's many small events add up to the same.
+      const px = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1);
+      r.zoomBy(1.4 ** ((-px / 100) * CONFIG.zoomSpeed), ev.offsetX, ev.offsetY);
     }, { passive: false });
 
     const mini = r.mini;
@@ -176,6 +178,10 @@ export class UI {
     $("#decider").textContent = d
       ? `mind: ${d.label} · ${d.pending} queued · avg ${d.done ? Math.round(d.totalMs / d.done) : 0} ms${d.errors ? ` · ${d.errors} errors` : ""}`
       : "mind: not chosen yet";
+    if (this.tab === "story" && now - (this.lastStory || 0) > 150) {
+      this.lastStory = now;
+      this.renderStory();
+    }
     if (this.tab === "live" && now - (this.lastLive || 0) > 100) {
       this.lastLive = now;
       this.renderLive();
@@ -184,6 +190,52 @@ export class UI {
       this.lastSlow = now;
       if (this.tab === "sim") this.renderSimTab(false);
     }
+  }
+
+  // --- Story: one chapter per day, written by the model at each dawn ------------------
+  renderStory() {
+    const root = $("#tab-story");
+    const e = this.e;
+    if (!root.dataset.wired) {
+      root.dataset.wired = "1";
+      root.innerHTML = `<div class="st-top"><p class="hint st-sum"></p><button class="st-dl">download</button></div><div class="st-chapters"></div>`;
+      this.storyEls = new Map();
+      root.querySelector(".st-dl").onclick = () => {
+        const title = `# The island ${e.world.seed}\n\n`;
+        const text = title + e.story.filter((c) => c.text).map((c) => `## Day ${c.day}\n\n${c.text}\n`).join("\n");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+        a.download = `island-${e.world.seed}-story.md`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      };
+    }
+    const day = e.dayAt(e.tick);
+    root.querySelector(".st-sum").textContent = e.story.length
+      ? `${e.story.length} day${e.story.length > 1 ? "s" : ""} so far. Day ${day}'s chapter is written at dawn.`
+      : `The first chapter is written at dawn, when day ${day} ends.`;
+    root.querySelector(".st-dl").hidden = !e.story.some((c) => c.text);
+    const box = root.querySelector(".st-chapters");
+    for (const c of e.story) {
+      let body;
+      if (c.text) body = c.text.split(/\n\s*\n|\n/).filter((p) => p.trim()).map((p) => `<p>${esc(p.trim())}</p>`).join("");
+      else {
+        const live = c.req && c.req.live;
+        body = live && live.text
+          ? `<p class="st-live">${esc(live.text)}<span class="caret">▌</span></p>`
+          : `<p class="hint">${live && live.state === "queued" ? "waiting for the model…" : "being written…"}</p>`;
+      }
+      const html = `<h4>Day ${c.day}${c.by === "notes" ? ` <small>(from the notes, no model)</small>` : ""}</h4>${body}`;
+      let el = this.storyEls.get(c.day);
+      if (!el) {
+        el = document.createElement("article");
+        el.className = "chapter";
+        this.storyEls.set(c.day, el);
+        box.appendChild(el);
+      }
+      if (el._html !== html) { el._html = html; el.innerHTML = html; }
+    }
+    if (!e.story.length && !box.innerHTML) box.innerHTML = "";
   }
 
   // --- Live: one steady card per castaway ----------------------------------------------
@@ -413,17 +465,22 @@ export class UI {
     const box = root.querySelector(".decs");
     if (!box) return;
     const list = sim.decisions;
-    if (this.renderedDecisions > list.length) { box.innerHTML = ""; this.renderedDecisions = 0; }
+    // Old decisions drop off the front of the list, so new ones are found after the last
+    // one drawn rather than by count. Decisions dropped from history leave the panel too.
+    if (this.renderedDecisions === 0) this.lastDrawnDec = null;
+    let start = this.lastDrawnDec ? list.lastIndexOf(this.lastDrawnDec) + 1 : 0;
+    if (this.lastDrawnDec && start === 0) { box.innerHTML = ""; start = 0; }
     if (!list.length && !box.innerHTML) box.innerHTML = `<p class="hint empty">No decisions yet.</p>`;
     const frag = [];
-    for (let i = this.renderedDecisions; i < list.length; i++) frag.push(this.decisionHtml(list[i]));
+    for (let i = start; i < list.length; i++) frag.push(this.decisionHtml(list[i]));
     if (frag.length) {
       const empty = box.querySelector(".empty");
       if (empty) empty.remove();
       box.insertAdjacentHTML("afterbegin", frag.reverse().join(""));
-      while (box.children.length > 80) box.lastElementChild.remove();
+      this.lastDrawnDec = list[list.length - 1];
       this.renderedDecisions = list.length;
     }
+    while (box.children.length > list.length && box.children.length > 1) box.lastElementChild.remove();
   }
 
   decisionHtml(d) {

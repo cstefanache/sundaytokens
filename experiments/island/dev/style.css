@@ -165,3 +165,12 @@ form.askf { display: flex; gap: 4px; margin: 6px 0; }
 .lv-meant { color: var(--dim); font-weight: normal; font-size: 11px; }
 .lv .caret { animation: blink 0.8s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
+
+/* Story tab */
+.st-top { display: flex; align-items: baseline; gap: 8px; }
+.st-top .st-sum { flex: 1; margin: 4px 0 8px; }
+.chapter { margin-bottom: 14px; }
+.chapter h4 { margin: 0 0 4px; }
+.chapter h4 small { color: var(--dim); font-weight: normal; }
+.chapter p { margin: 0 0 6px; line-height: 1.55; }
+.chapter .st-live { color: #d9c2ff; }

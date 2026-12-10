@@ -72,7 +72,7 @@ export function speak(engine, sim, target, kind, act, vars = {}) {
     if (!sim.alive) return;
     sim.speech = { text, tick: engine.tick, to: target.id };
     sim.said.push({ tick: engine.tick, to: target.name, text });
-    if (sim.said.length > 30) sim.said.shift();
+    if (sim.said.length > CONFIG.historyCap) sim.said.shift();
     addLog(sim, engine.tick, `said to ${target.name}: "${text}"`, 0.3);
     if (target.alive) addLog(target, engine.tick, `${sim.name} said: "${text}"`, 0.35);
   };
@@ -274,4 +274,84 @@ export function ask(engine, sim, question) {
   if (!sim.alive) return Promise.resolve(done("…"));
   if (!engine.decider || !engine.decider.text) return Promise.resolve(done(fallback));
   return engine.decider.text({ simId: sim.id, what: "answering your question", messages, maxTokens: CONFIG.askTokens, fallback }, true).then(done);
+}
+
+// --- the island's chronicle ------------------------------------------------------------
+// At each dawn the model writes the story of the day that just ended, from the day's
+// events, a few things people said and the diaries written that night. The chapters are
+// kept for good (not pruned with the rest of the history) so the whole story can be read.
+
+const STORY_RULES = `You are the chronicler of a small island where castaways try to survive. Write the story of one day as a short chapter in past tense and plain words: two short paragraphs, or one if little happened. Use only what the notes say: never invent trades, objects, deaths, fights, alliances or discoveries. Call castaways by name or "they", never "he" or "she". No title, no headings, no lists.`;
+
+const STORY_ORDER = ["death", "fight", "theft", "lie", "band", "castaway", "discovery", "craft", "mishap", "trade", "whisper", "social"];
+
+export function chronicle(engine, day) {
+  const from = (day - 1) * CONFIG.dayTicks, to = day * CONFIG.dayTicks;
+  const inDay = (t) => t >= from && t < to;
+  let events = engine.events.filter((e) => inDay(e.tick));
+  if (events.length > 30) {
+    const rank = (e) => { const i = STORY_ORDER.indexOf(e.type); return i < 0 ? STORY_ORDER.length : i; };
+    const keep = new Set(events.slice().sort((a, b) => rank(a) - rank(b)).slice(0, 30));
+    events = events.filter((e) => keep.has(e));
+  }
+  const cast = engine.sims.filter((s) => s.arrived < to && (s.alive || (s.diedAt != null && s.diedAt >= from)));
+  const said = [];
+  for (const s of cast) {
+    const line = s.said.filter((x) => inDay(x.tick)).pop();
+    if (line) said.push(`${s.name} to ${line.to}: "${line.text}"`);
+  }
+  // What each castaway did that mattered, from their own day log.
+  const deeds = [];
+  for (const s of cast) {
+    const seen = new Set();
+    const mine = s.log.filter((l) => inDay(l.tick) && !/^(plan interrupted|slept and sorted)|said(:| to )/.test(l.text))
+      .map((l) => l.text).filter((t) => !seen.has(t) && seen.add(t)).slice(-6);
+    if (mine.length) deeds.push(`${s.name}: ${mine.join("; ")}`);
+  }
+  const diaries = cast.map((s) => [s, s.mem.diary.find((d) => d.day === day)]).filter(([, d]) => d)
+    .map(([s, d]) => `${s.name}: ${d.text}`);
+
+  const lines = [
+    `Day ${day} on the island.`,
+    `Castaways: ${cast.map((s) => `${s.name} (${s.alive ? s.goal.text : `died of ${s.diedOf}`})`).join("; ") || "none"}.`,
+    "",
+    "What happened, in order:",
+    ...(events.length ? events.map((e) => `- ${clock(engine, e.tick)} ${e.text}`) : ["- nothing that the whole island noticed"]),
+  ];
+  if (deeds.length) lines.push("", "What each of them did:", ...deeds.map((s) => `- ${s}`));
+  if (said.length) lines.push("", "Things they said:", ...said.slice(0, 6).map((s) => `- ${s}`));
+  if (diaries.length) lines.push("", "What they wrote in their diaries that night:", ...diaries.slice(0, 6).map((s) => `- ${s}`));
+  lines.push("", `Write the chapter for day ${day}.`);
+
+  const fallback = events.length
+    ? `Day ${day}. ${events.map((e) => e.text.replace(/\.$/, "")).join(". ")}.`
+    : `Day ${day} passed quietly on the island.`;
+  const chapter = { day, text: null, by: null, at: engine.tick };
+  engine.story = engine.story.filter((c) => c.day !== day);
+  engine.story.push(chapter);
+  engine.story.sort((a, b) => a.day - b.day);
+  const done = (text, by) => {
+    chapter.text = text;
+    chapter.by = by;
+    chapter.req = null;
+    if (engine.onStory) engine.onStory(chapter);
+  };
+  if (!engine.decider || !engine.decider.text) { done(fallback, "notes"); return chapter; }
+  const req = { simId: null, what: `writing the story of day ${day}`, messages: [
+    { role: "system", content: STORY_RULES },
+    { role: "user", content: lines.join("\n") },
+  ], maxTokens: CONFIG.storyTokens, fallback };
+  chapter.req = req;   // the Live view of it, for streaming into the Story tab
+  engine.decider.text(req).then((text) => {
+    // The stub decider, a busy model or a failed call hand back the fallback itself.
+    if (!text || text === fallback) { done(fallback, "notes"); return; }
+    let clean = String(text).replace(/[*#_]+/g, "").replace(/^\s*(chapter|day)\s*\d+\s*[:.\-–]\s*/i, "").trim();
+    // A chapter that ran out of tokens ends at its last full sentence.
+    if (!/[.!?]["”’)]?$/.test(clean)) {
+      const cut = Math.max(...[". ", "! ", "? ", ".\n", "!\n", "?\n"].map((m) => clean.lastIndexOf(m)));
+      if (cut > clean.length / 3) clean = clean.slice(0, cut + 1).trim();
+    }
+    done(clean || fallback, clean ? "model" : "notes");
+  });
+  return chapter;
 }

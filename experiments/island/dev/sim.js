@@ -141,7 +141,7 @@ export function remember(sim, patch, tick, engine) {
 
 export function addLog(sim, tick, text, imp = 0.3, extra = null) {
   sim.log.push(extra ? { tick, text, imp, ...extra } : { tick, text, imp });
-  if (sim.log.length > CONFIG.logKept) sim.log.shift();
+  if (sim.log.length > CONFIG.historyCap) sim.log.shift();
 }
 
 export function ageWords(ticks) {

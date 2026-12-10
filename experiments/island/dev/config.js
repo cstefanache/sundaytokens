@@ -14,6 +14,7 @@ export const CONFIG = {
   minBudget: 12,
   maxBudget: 35,
   menuMax: 9,           // options in a decision menu, "end turn" included (each costs ~20 prompt tokens)
+  zoomSpeed: 0.3,       // wheel and pinch zoom, as a share of one zoom step (about x1.4) per mouse-wheel notch
   saveEveryMs: 10000,   // how often the island is saved to localStorage
   twoStep: true,        // the model picks an option and what to do right after it, in one call
   followUps: 3,         // "then" choices listed per option
@@ -27,8 +28,8 @@ export const CONFIG = {
 
   startSims: 8,
   memoryPlaces: 12,     // places a sim can hold in memory
-  decisionsKept: 300,   // decisions kept per sim for the inspector
-  logKept: 200,
+  historyDays: 2,       // decisions, day logs, events and spoken lines older than this are dropped
+  historyCap: 3000,     // and no list grows past this many entries, whatever the days
 
   parallel: 2,          // castaways deciding at once (stub)
   stubLatencyMs: [40, 160],
@@ -49,6 +50,7 @@ export const CONFIG = {
   offerWaitTicks: 8,    // how long a sim waits for an answer to an offer
   speech: true,         // short spoken lines on social actions
   speechTokens: 28,
+  storyTokens: 240,     // one chapter of the island's story, written at each dawn
   notesTokens: 120,     // nightly diary, lesson and opinions
   askTokens: 110,
   diaryKept: 5,

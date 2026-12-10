@@ -12,7 +12,7 @@ import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabe
 import { buildPrompt, buildReplyPrompt } from "./prompt.js";
 import { alongPath, dijkstra, pathTo } from "./path.js";
 import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue } from "./social.js";
-import { speak, consolidate, whisper, ask } from "./mind.js";
+import { speak, consolidate, whisper, ask, chronicle } from "./mind.js";
 import { nearFresh, nearSea, isPassable } from "./world.js";
 import { makeRng } from "./rng.js";
 
@@ -35,6 +35,13 @@ export class Engine {
     this.bands = [];
     this.nextBandId = 1;
     this.nextOfferId = 1;
+    this.story = [];           // { day, text, by: "model" | "notes" }, one chapter per day
+    this.onStory = null;
+  }
+
+  // Chapters whose writing was cut off (the page closed) are written again.
+  resumeStory() {
+    for (const c of this.story.filter((c) => !c.text)) chronicle(this, c.day);
   }
 
   simById(id) { return this.sims.find((s) => s.id === id) || null; }
@@ -60,7 +67,7 @@ export class Engine {
   emit(type, text, sim) {
     const e = { tick: this.tick, type, text, simId: sim ? sim.id : null, x: sim ? sim.x : null, y: sim ? sim.y : null };
     this.events.push(e);
-    if (this.events.length > 500) this.events.shift();
+    if (this.events.length > CONFIG.historyCap) this.events.shift();
     if (this.onEvent) this.onEvent(e);
   }
 
@@ -124,8 +131,20 @@ export class Engine {
       this.tick - s.waitingSince >= CONFIG.maxWaitTicks);
   }
 
+  // History (decisions, day logs, events, spoken lines, the Ask chat) covers the last
+  // CONFIG.historyDays days. What a castaway kept after sleeping is memory, not history.
+  pruneHistory() {
+    const from = this.tick - CONFIG.historyDays * CONFIG.dayTicks;
+    const keep = (list) => { let i = 0; while (i < list.length && list[i].tick < from) i++; if (i) list.splice(0, i); };
+    keep(this.events);
+    for (const s of this.sims) { keep(s.decisions); keep(s.log); keep(s.said); keep(s.chat); }
+  }
+
   step() {
     this.tick++;
+    if (this.tick % 30 === 0) this.pruneHistory();
+    // Dawn: the day that just ended gets its chapter.
+    if (this.tick % CONFIG.dayTicks === 0) chronicle(this, this.dayAt(this.tick) - 1);
     this.tickStamps.push(performance.now());
     const w = this.world;
     for (const p of w.patches) if (p.regen && p.amount < p.max) p.amount = Math.min(p.max, p.amount + p.regen);
@@ -217,6 +236,7 @@ export class Engine {
     sim.alive = false;
     sim.status = "dead";
     sim.diedOf = cause;
+    sim.diedAt = this.tick;
     sim.turn = null;
     sim.waitingSince = null;
     sim.speech = null;
@@ -360,7 +380,7 @@ export class Engine {
       decider: this.decider.name,
       prompt,
     });
-    if (sim.decisions.length > CONFIG.decisionsKept) sim.decisions.shift();
+    if (sim.decisions.length > CONFIG.historyCap) sim.decisions.shift();
 
     if (o.type === "end") {
       if (ctx.left > 0) tr.steps.push({ type: "wait", label: "wait and rest", cost: ctx.left });
@@ -721,7 +741,7 @@ export class Engine {
       probs: res.probs || {}, name: pick.name, raw: res.raw || null, invalid, ms: res.ms, waitMs: res.waitMs,
       decider: this.decider.name, prompt, reply: text,
     });
-    if (to.decisions.length > CONFIG.decisionsKept) to.decisions.shift();
+    if (to.decisions.length > CONFIG.historyCap) to.decisions.shift();
     if (!offer.pending || !from.alive || !to.alive) { offer.pending = false; return; }
     offer.pending = false;
     offer.answer = pick.name;

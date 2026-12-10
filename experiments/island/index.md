@@ -30,6 +30,10 @@ action and what to do right after it, until the budget runs out.
 - The **Live** tab has a fixed card for each castaway: a running log of exactly what the
   model wrote for it (its picks, spoken lines and diary), with the line being written
   now streaming in at the bottom.
+- The **Story** tab is the island's chronicle. At each dawn the model writes a short
+  chapter about the day that just ended, from its events, what castaways did and said,
+  and their diaries. Chapters are kept for good, and **download** saves the whole story
+  as a Markdown file.
 - **Whisper** plants a thought. The sim may believe it, doubt it or forget it overnight.
 - **Add castaway** or **Shipwreck** brings new sims ashore.
 - **Your island is saved in this browser.** Come back later and it carries on where you

@@ -59,6 +59,7 @@ pickDecider(document.getElementById("picker"), q.get("model")).then((decider) =>
   engine.decider = decider;
   if (resumed) {
     engine.emit("castaway", `You came back: day ${engine.dayAt(engine.tick)}, ${engine.alive} castaways alive`, null);
+    engine.resumeStory();
   } else {
     for (let i = 0; i < CONFIG.startSims; i++) engine.addCastaway(null, null, true);
     if (CONFIG.startSims) engine.emit("castaway", `${CONFIG.startSims} castaways washed ashore`, null);

@@ -115,7 +115,9 @@ export class LlmDecider {
   }
 
   text(req, priority = false) {
-    return this.decide({ ...req, isText: true }, priority);
+    // The same object goes in, so the caller can watch req.live as the text streams.
+    req.isText = true;
+    return this.decide(req, priority);
   }
 
   // Next job, oldest first, skipping castaways that already have one in flight, so at most

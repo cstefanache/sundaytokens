@@ -45,8 +45,10 @@ export function clearSave() {
   try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
 }
 
-// `keep` = how many decisions per castaway to store, and how many of those keep their prompt.
+// `keep.days` = how many days of decisions to store (the engine already holds no more
+// than CONFIG.historyDays), `keep.prompts` = how many of the latest keep their prompt.
 function snapshot(engine, keep) {
+  const from = engine.tick - keep.days * CONFIG.dayTicks;
   const w = engine.world;
   const sims = engine.sims.map((s) => {
     const { turn, ...rest } = s;
@@ -57,8 +59,9 @@ function snapshot(engine, keep) {
       waitingSince: null,
       speech: null,
       chat: s.chat.filter((c) => !c.pending),
-      // Decision history is most of a save (menus, odds, prompts), so only the latest is kept.
-      decisions: s.decisions.slice(-keep.decisions).map((d, i, a) => ({ ...d, cut: null, prompt: i >= a.length - keep.prompts ? d.prompt : null })),
+      // Decision history is most of a save (menus, odds, prompts): prompts are kept only on
+      // the latest few, and the options left off each menu are not kept.
+      decisions: s.decisions.filter((d) => d.tick >= from).map((d, i, a) => ({ ...d, cut: null, prompt: i >= a.length - keep.prompts ? d.prompt : null })),
     };
   });
   return {
@@ -67,9 +70,10 @@ function snapshot(engine, keep) {
     N: w.N,
     savedAt: Date.now(),
     tick: engine.tick,
-    events: engine.events.slice(-200),
+    events: engine.events,
     flintFound: engine.flintFound,
     bands: engine.bands,
+    story: engine.story.map(({ day, text, by, at }) => ({ day, text, by, at })),
     nextBandId: engine.nextBandId,
     nextOfferId: engine.nextOfferId,
     nextSimId: Math.max(0, ...engine.sims.map((s) => s.id)) + 1,
@@ -83,9 +87,11 @@ function snapshot(engine, keep) {
   };
 }
 
-// Saves; if the browser's storage is full, tries again with less decision history.
+// Saves the whole history (CONFIG.historyDays); if the browser's storage is full, tries
+// again with fewer days of decisions.
 export function writeSave(engine) {
-  for (const keep of [{ decisions: 20, prompts: 3 }, { decisions: 6, prompts: 1 }, { decisions: 0, prompts: 0 }]) {
+  const D = CONFIG.historyDays;
+  for (const keep of [{ days: D, prompts: 3 }, { days: D / 2, prompts: 1 }, { days: D / 8, prompts: 0 }, { days: 0, prompts: 0 }]) {
     try {
       localStorage.setItem(KEY, JSON.stringify(snapshot(engine, keep), replacer));
       return true;
@@ -108,6 +114,7 @@ export function restore(engine, s) {
   engine.events = s.events || [];
   engine.flintFound = s.flintFound;
   engine.bands = s.bands || [];
+  engine.story = s.story || [];
   engine.nextBandId = s.nextBandId || 1;
   engine.nextOfferId = s.nextOfferId || 1;
   engine.rng = makeRng(`sims:${w.seed}:${s.tick}`);

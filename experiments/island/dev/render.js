@@ -64,11 +64,21 @@ export class Renderer {
     this.cam.x = N / 2; this.cam.y = N / 2;
   }
 
+  // One zoom step in or out (keyboard), from wherever the zoom is now.
   zoomAt(dir, sx, sy) {
-    const i = ZOOMS.indexOf(this.cam.zoom);
-    const ni = Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 2 : i) + dir));
+    const z = this.cam.zoom;
+    const next = dir > 0 ? ZOOMS.find((s) => s > z + 1e-6) : [...ZOOMS].reverse().find((s) => s < z - 1e-6);
+    if (next) this.zoomTo(next, sx, sy);
+  }
+
+  // Smooth zoom by a factor, keeping the point under (sx, sy) in place.
+  zoomBy(factor, sx, sy) {
+    this.zoomTo(this.cam.zoom * factor, sx, sy);
+  }
+
+  zoomTo(zoom, sx, sy) {
     const before = this.toWorld(sx, sy);
-    this.cam.zoom = ZOOMS[ni];
+    this.cam.zoom = Math.max(ZOOMS[0], Math.min(ZOOMS[ZOOMS.length - 1], zoom));
     const after = this.toWorld(sx, sy);
     this.cam.x += before[0] - after[0];
     this.cam.y += before[1] - after[1];
