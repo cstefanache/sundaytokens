@@ -27,7 +27,7 @@ body {
   min-height: 100vh;
 }
 
-/* scanlines over everything, purely decorative */
+/* scanlines over the page background, purely decorative; windows sit above them */
 .crt {
   pointer-events: none;
   position: fixed; inset: 0; z-index: 100;
@@ -79,6 +79,7 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
 
 /* ---------- windows ---------- */
 .window {
+  position: relative; z-index: 101; /* above the .crt scanlines, so windows stay clean */
   background: var(--panel);
   border: 2px solid var(--ink);
   box-shadow: var(--shadow);
@@ -89,7 +90,6 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
   background: var(--amber);
   color: #000; font-weight: 700; padding: 3px 10px; font-size: 13px;
   border-bottom: 2px solid var(--ink);
-  position: relative; z-index: 101; /* above the .crt scanlines, so it reads as solid yellow */
 }
 .tb-buttons { letter-spacing: 3px; }
 .window-body { padding: 16px 20px; }
@@ -196,11 +196,11 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
 
 /* ---------- experiment tabs ---------- */
 /* Tabs sit on top of the window below them. The active one is solid amber and joins the
-   window; the others are raised dark keys. The row sits above the CRT scanlines so the
-   amber stays solid. */
+   window; the others are raised dark keys. The row sits above the CRT scanlines and the
+   window, so the active tab joins it without a seam. */
 .tabs {
   display: flex; align-items: flex-end; gap: 4px; flex-wrap: wrap;
-  position: relative; z-index: 101; margin-bottom: -2px; padding-left: 10px;
+  position: relative; z-index: 102; margin-bottom: -2px; padding-left: 10px;
 }
 .tabs [role=tab] {
   font: inherit; font-size: 14px; font-weight: 700; letter-spacing: .02em; cursor: pointer;
