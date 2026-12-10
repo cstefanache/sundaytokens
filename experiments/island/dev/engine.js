@@ -11,7 +11,7 @@ import { createSim, computeBudget, remember, addLog, capacity, carried } from ".
 import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabel } from "./actions.js";
 import { buildPrompt, buildReplyPrompt } from "./prompt.js";
 import { alongPath, dijkstra, pathTo } from "./path.js";
-import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue } from "./social.js";
+import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue, ownsClaim, claimOwners, claimWho, claimsOf, intrudedClaim, poached, driveOff, contested } from "./social.js";
 import { speak, consolidate, whisper, ask, chronicle } from "./mind.js";
 import { nearFresh, nearSea, isPassable } from "./world.js";
 import { makeRng } from "./rng.js";
@@ -138,6 +138,14 @@ export class Engine {
     const keep = (list) => { let i = 0; while (i < list.length && list[i].tick < from) i++; if (i) list.splice(0, i); };
     keep(this.events);
     for (const s of this.sims) { keep(s.decisions); keep(s.log); keep(s.said); keep(s.chat); }
+    // Claims lapse when their owners are gone or haven't been back for a while.
+    for (const p of this.world.patches) {
+      if (!p.claim) continue;
+      const owners = claimOwners(this, p);
+      if (owners.length && this.tick - p.claim.seen <= CONFIG.claimLapseDays * CONFIG.dayTicks) continue;
+      if (owners.length) this.emit("claim", `${claimWho(this, p)} let go of the ${p.label}`, owners[0]);
+      p.claim = null;
+    }
   }
 
   step() {
@@ -147,7 +155,10 @@ export class Engine {
     if (this.tick % CONFIG.dayTicks === 0) chronicle(this, this.dayAt(this.tick) - 1);
     this.tickStamps.push(performance.now());
     const w = this.world;
-    for (const p of w.patches) if (p.regen && p.amount < p.max) p.amount = Math.min(p.max, p.amount + p.regen);
+    // Regrowth is slow, and a patch picked bare rests before it starts again.
+    for (const p of w.patches) {
+      if (p.regen && p.amount < p.max && !(p.fallow > this.tick)) p.amount = Math.min(p.max, p.amount + p.regen * CONFIG.regenScale);
+    }
     for (const f of w.fires) if (f.ticks > 0) f.ticks--;
     w.fires = w.fires.filter((f) => f.ticks > 0);
     for (const sim of this.sims) {
@@ -213,6 +224,7 @@ export class Engine {
       const reach = (p.kind === "water" ? 2 * R : R) + p.r;
       if (Math.abs(p.x - sim.x) > reach || Math.abs(p.y - sim.y) > reach) continue;
       if (Math.hypot(p.x - sim.x, p.y - sim.y) <= reach) remember(sim, p, this.tick, this);
+      if (p.claim && ownsClaim(sim, p) && Math.hypot(p.ax - sim.x, p.ay - sim.y) <= p.r + D(4)) p.claim.seen = this.tick;
     }
     let fresh = 0;
     for (let dy = -R; dy <= R; dy += 16) for (let dx = -R; dx <= R; dx += 16) {
@@ -460,18 +472,19 @@ export class Engine {
         sim.status = `walking to ${o.name}`;
         return true;
       }
-      case "talk": case "lie": case "gift": case "trade": case "ally": case "help": case "steal": case "attack": {
+      case "talk": case "lie": case "gift": case "trade": case "ally": case "help": case "steal": case "attack": case "driveoff": {
         const o = this.simById(st.target);
         if (!o || !o.alive) return fail("they were gone");
         if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 4) return fail(`${o.name} had walked off`);
         const asleep = o.turn && o.turn.cur && o.turn.cur.st.type === "sleep";
         if (asleep && !["steal", "attack"].includes(st.type)) return fail(`${o.name} was asleep`);
+        if (st.type === "driveoff" && !intrudedClaim(this, sim, o)) return fail(`${o.name} had already left`);
         if ((st.type === "gift") && !sim.inv[st.item]) return fail(`I had no ${st.item} left to give`);
         if (st.type === "trade" && (sim.inv[st.deal.give] || 0) < st.deal.giveN) return fail("I no longer had what I offered");
-        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", help: "helping", steal: "sneaking", attack: "fighting" };
+        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", help: "helping", steal: "sneaking", attack: "fighting", driveoff: "driving off" };
         sim.status = `${verbs[st.type]} with ${o.name}`.replace("sneaking with", "sneaking up on").replace("fighting with", "fighting");
         if (st.type === "trade" || st.type === "ally") st.offer = this.makeOffer(sim, o, st);
-        const place = st.place != null ? w.patches[st.place].label : null;
+        const place = st.place != null ? w.patches[st.place].label : st.patch != null ? w.patches[st.patch].label : null;
         const acts = {
           talk: place ? `telling ${o.name} about the ${place}` : `chatting with ${o.name}`,
           lie: `telling ${o.name} the ${place} is full of food, which is a lie`,
@@ -480,8 +493,17 @@ export class Engine {
           ally: `asking ${o.name} to join forces with me`,
           help: `helping ${o.name} with their work`,
           attack: `attacking ${o.name}`,
+          driveoff: `telling ${o.name} to get off ${sim.band != null ? "our" : "my"} ${place}`,
         };
         if (acts[st.type]) speak(this, sim, o, st.type, acts[st.type], { place, item: st.item || (st.deal && st.deal.give) });
+        return true;
+      }
+      case "claim": case "guard": {
+        const p = w.patches[st.patch];
+        if (Math.hypot(p.ax - sim.x, p.ay - sim.y) > p.r + D(5, 3)) return fail(`the ${p.label} was out of reach`);
+        if (st.type === "claim" && p.claim && !ownsClaim(sim, p)) return fail(`${claimWho(this, p)} had claimed the ${p.label} first`);
+        if (st.type === "guard" && !ownsClaim(sim, p)) return fail(`the ${p.label} was no longer ours`);
+        sim.status = st.type === "claim" ? `claiming the ${p.label}` : `guarding the ${p.label}`;
         return true;
       }
       case "rest": sim.status = "resting"; return true;
@@ -525,8 +547,28 @@ export class Engine {
         sim.x = end[0]; sim.y = end[1];
         break;
       }
-      case "talk": case "lie": case "gift": case "help": case "steal": case "attack": case "trade": case "ally":
+      case "talk": case "lie": case "gift": case "help": case "steal": case "attack": case "trade": case "ally": case "driveoff":
         this.finishSocial(sim, st);
+        break;
+      case "claim": {
+        const p = w.patches[st.patch];
+        if (p.claim) break;
+        if (claimsOf(this, sim).length >= CONFIG.claimsPerBand) break;
+        p.claim = { band: sim.band, sim: sim.id, tick: t, seen: t };
+        const who = claimWho(this, p);
+        addLog(sim, t, `claimed the ${p.label} for ${sim.band != null ? who : "myself"}`, 0.8);
+        this.emit("claim", `${sim.name} claimed the ${p.label}${sim.band != null ? ` for ${who}` : ""}`, sim);
+        if (g === "leader" || g === "hoarder") n.purpose = Math.min(100, n.purpose + 15);
+        // Those who saw it don't like it much.
+        for (const o of this.sims) {
+          if (!o.alive || o === sim || ownsClaim(o, p) || Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.viewRadius) continue;
+          feel(o, sim, -6, -4);
+          addLog(o, t, `saw ${sim.name} claim the ${p.label}`, 0.6);
+        }
+        break;
+      }
+      case "guard":
+        if (g === "protector") n.purpose = Math.min(100, n.purpose + 6);
         break;
       case "drink":
         n.thirst = Math.max(0, n.thirst - 45);
@@ -555,14 +597,17 @@ export class Engine {
           const eat = Math.max(1, Math.min(got, Math.ceil(n.hunger / food.hunger)));
           p.amount -= eat;
           this.eatEffect(sim, p.item, eat, false);
+          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p, p.item, eat);
         } else {
           p.amount -= got;
           sim.inv[p.item] = (sim.inv[p.item] || 0) + got;
+          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p, p.item, got);
           addLog(sim, t, `gathered ${got} ${itemName(p.item, sim)}`, p.kind === "flint" ? 0.7 : 0.15);
           if (p.kind === "flint" && g === "hoarder") n.purpose = Math.min(100, n.purpose + 20 * got);
           if (p.kind === "herbs" && g === "healer") n.purpose = Math.min(100, n.purpose + 10);
           if (p.kind === "fish" && g === "fisher") n.purpose = Math.min(100, n.purpose + 15);
         }
+        if (p.regen && Math.floor(p.amount) <= 0) { p.amount = 0; p.fallow = t + CONFIG.fallowTicks; }
         remember(sim, p, t, this);
         break;
       }
@@ -686,6 +731,11 @@ export class Engine {
       case "attack":
         fight(this, sim, o);
         break;
+      case "driveoff": {
+        const p = w.patches[st.patch];
+        if (p.claim && ownsClaim(sim, p) && !ownsClaim(o, p)) driveOff(this, sim, o, p);
+        break;
+      }
       case "trade": case "ally":
         if (st.offer && st.offer.pending) {
           st.offer.pending = false;
@@ -715,7 +765,7 @@ export class Engine {
       const band = bandOf(this, from);
       text = band ? `${from.name} asks me to join ${band.name}.` : `${from.name} proposes an alliance with me.`;
       const mine = bandOf(this, to);
-      o("accept", band ? `join ${band.name}` : `form a band with ${from.name}`, 0.25 + r.aff / 50 + (r.trust - 50) / 100 + to.traits.sociability * 0.05 + (to.goal.social ? 0.4 : 0) - (mine ? 0.6 : 0));
+      o("accept", band ? `join ${band.name}` : `form a band with ${from.name}`, 0.25 + r.aff / 50 + (r.trust - 50) / 100 + to.traits.sociability * 0.05 + (to.goal.social ? 0.4 : 0) - (mine ? 0.6 : 0) + contested(this, to) * 0.6);
       o("refuse", "say no", 0.5 - r.aff / 100);
     }
     if (to.traits.temper >= 6 || r.aff < -30) o(`attack-${nm}`, `attack ${from.name}`, -0.6 + to.traits.temper * 0.07 + (r.aff < -30 ? 0.8 : 0));

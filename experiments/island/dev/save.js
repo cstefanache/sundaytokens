@@ -79,6 +79,8 @@ function snapshot(engine, keep) {
     nextSimId: Math.max(0, ...engine.sims.map((s) => s.id)) + 1,
     world: {
       amounts: w.patches.map((p) => p.amount),
+      fallow: w.patches.map((p) => p.fallow || 0),
+      claims: w.patches.map((p) => p.claim || null),
       fires: w.fires,
       shelters: w.shelters,
       bodies: w.bodies,
@@ -119,6 +121,8 @@ export function restore(engine, s) {
   engine.nextOfferId = s.nextOfferId || 1;
   engine.rng = makeRng(`sims:${w.seed}:${s.tick}`);
   s.world.amounts.forEach((a, i) => { if (w.patches[i]) w.patches[i].amount = a; });
+  (s.world.fallow || []).forEach((f, i) => { if (w.patches[i] && f) w.patches[i].fallow = f; });
+  (s.world.claims || []).forEach((c, i) => { if (w.patches[i]) w.patches[i].claim = c; });
   w.fires = s.world.fires || [];
   w.shelters = s.world.shelters || [];
   w.bodies = s.world.bodies || [];

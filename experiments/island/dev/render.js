@@ -35,10 +35,8 @@ export class Renderer {
     for (let i = 0; i < N * N; i++) {
       const t = terrain[i];
       const [r, gr, b] = TERRAIN_COLOR[t];
-      const x = i % N, y = (i / N) | 0;
-      let jitter = (((x * 73856093) ^ (y * 19349663)) & 15) - 7;
-      if (t === T.DEEP || t === T.SHALLOW) jitter = Math.round((height[i] - 0.3) * 30) + (jitter >> 2);
-      if (t === T.FOREST && (((x * 31 + y * 17) ^ (x * y)) & 7) === 0) jitter -= 18;
+      // Flat colours, no per-tile noise: water only darkens smoothly with depth.
+      const jitter = t === T.DEEP || t === T.SHALLOW ? Math.round((height[i] - 0.3) * 30) : 0;
       img.data[i * 4] = Math.max(0, Math.min(255, r + jitter));
       img.data[i * 4 + 1] = Math.max(0, Math.min(255, gr + jitter));
       img.data[i * 4 + 2] = Math.max(0, Math.min(255, b + jitter));
@@ -122,6 +120,17 @@ export class Renderer {
       const show = Math.ceil((p.amount / p.max) * p.dots.length);
       g.fillStyle = p.poisonous ? "#c9b6ff" : def.color;
       for (let i = 0; i < show; i++) g.fillRect(p.dots[i][0], p.dots[i][1], 1, 1);
+    }
+    // Claimed patches carry a small flag in the colour of the claimant (the band's leader).
+    for (const p of w.patches) {
+      if (!p.claim) continue;
+      const band = p.claim.band != null ? this.engine.bands.find((b) => b.id === p.claim.band) : null;
+      const owner = this.engine.sims.find((s) => s.id === (band && band.leader != null ? band.leader : p.claim.sim));
+      const fx = p.x + p.r + 1, fy = p.y - p.r;
+      g.fillStyle = "#3a2a18";
+      g.fillRect(fx, fy, 1, 4);
+      g.fillStyle = owner ? owner.colors.body : "#ffffff";
+      g.fillRect(fx + 1, fy, 2, 2);
     }
     for (const s of w.shelters) {
       g.fillStyle = "#5a3b1c";

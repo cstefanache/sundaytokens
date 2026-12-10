@@ -6,7 +6,7 @@ import { RES, FOOD, RECIPES, itemName } from "./data.js";
 import { dijkstra, pathTo, truncatePath } from "./path.js";
 import { nearFresh, nearSea, dirName, isPassable } from "./world.js";
 import { capacity, carried, ageWords } from "./sim.js";
-import { socialOptions, homeFor } from "./social.js";
+import { socialOptions, homeFor, ownsClaim, claimOwners, claimWho, claimsOf } from "./social.js";
 
 const u = (v) => Math.max(0, Math.min(100, v)) / 100;
 
@@ -79,20 +79,51 @@ export function buildMenu(sim, engine, ctx) {
   }
 
   const space = capacity(sim) - carried(ctx.inv);
+  const myClaims = claimsOf(engine, sim).length;
+  const our = sim.band != null ? "our" : "my";
   for (const { p, m } of here) {
     if (p.kind === "water") continue;
     const def = RES[p.kind];
     const amt = Math.floor(m.amount);
+    const name = itemName(p.item, sim);
+    const mine = ownsClaim(sim, p);
+
+    // Claims: take an unclaimed patch, or stand guard over one of ours.
+    const worth = FOOD[p.item] || ["flint", "wood", "fibre"].includes(p.kind);
+    if (worth && !p.poisonous && !p.claim && myClaims < CONFIG.claimsPerBand) {
+      const band = sim.band != null ? engine.bands.find((b) => b.id === sim.band) : null;
+      const rivals = engine.sims.some((o) => o !== sim && o.alive && !(sim.band != null && o.band === sim.band) && Math.hypot(o.x - ctx.x, o.y - ctx.y) <= CONFIG.viewRadius);
+      opts.push(opt("claim", `claim-${name}`, `claim the ${patchLabel(p, sim)} for ${band ? band.name : "myself"} (others must keep off)`, 2,
+        0.15 + (FOOD[p.item] ? 0.35 : 0) + (g === "leader" || g === "hoarder" || g === "protector" ? 0.4 : 0) + (10 - tr.generosity) * 0.04 +
+        (band ? 0.3 : 0) + (m.amount < p.max / 2 ? 0.3 : 0) + (rivals ? 0.25 : 0) + u(n.hunger) * 0.3 - myClaims * 0.2,
+        { patch: p.id }));
+    }
+    if (mine) {
+      const intruder = engine.sims.find((o) => o.alive && !ownsClaim(o, p) && Math.hypot(o.x - p.ax, o.y - p.ay) <= CONFIG.viewRadius);
+      const cost = Math.min(ctx.left, 6);
+      if (cost >= 2) opts.push(opt("guard", `guard-${name}`, `guard ${our} ${patchLabel(p, sim)}${intruder ? ` (${intruder.name} is close)` : ""}`, cost,
+        0.05 + (intruder ? 0.9 : 0) + (g === "protector" ? 0.5 : 0) + tr.courage * 0.03 + (amt < p.max / 3 ? 0.2 : 0), { patch: p.id }));
+    }
+
     if (amt <= 0) continue;
     if (def.needs && !ctx.inv[def.needs]) continue;
-    const name = itemName(p.item, sim);
-    const pl = patchLabel(p, sim);
+    // Taking from someone else's claim: worse if they're watching or already drove me off.
+    let tag = "", penalty = 0;
+    if (p.claim && !mine) {
+      const watcher = claimOwners(engine, p).find((o) => Math.hypot(o.x - ctx.x, o.y - ctx.y) <= CONFIG.viewRadius &&
+        !(o.turn && o.turn.cur && o.turn.cur.st.type === "sleep"));
+      const warned = sim.flags.warned && engine.tick - (sim.flags.warned[p.id] ?? -1e9) < CONFIG.dayTicks / 2;
+      tag = ` (${claimWho(engine, p)}'s${watcher ? `, ${watcher.name} is watching` : ""}${warned ? ", they drove me off" : ""})`;
+      // Starving castaways stop caring whose food it is.
+      penalty = (0.3 + (watcher ? 0.4 + (10 - tr.courage) * 0.05 : 0) + (warned ? 1 : 0)) * (n.hunger >= 70 ? 0.1 : 1 - 0.6 * u(n.hunger));
+    } else if (mine) tag = ` (${our}s)`.replace("mys", "mine");
+    const pl = patchLabel(p, sim) + tag;
     const food = FOOD[p.item];
     if (food && n.hunger >= CONFIG.eatFrom) {
       const eatN = Math.max(1, Math.min(def.yield, amt, Math.ceil(n.hunger / food.hunger)));
       const bad = p.poisonous && tr.wits >= 6 ? -3 : 0;
       opts.push(opt("forage", `eat-${name}`, `eat ${name} at the ${pl} (fixes hunger)${def.risk ? " (risky climb)" : ""}`, def.cost,
-        2.6 * u(n.hunger) + 0.05 + bad - (def.risk ? 0.3 : 0), { patch: p.id },
+        2.6 * u(n.hunger) + 0.05 + bad - (def.risk ? 0.3 : 0) - penalty, { patch: p.id },
         (c) => {
           c.needs.hunger = Math.max(0, c.needs.hunger - food.hunger * eatN);
           c.needs.thirst = Math.max(0, c.needs.thirst - (food.thirst || 0) * eatN);
@@ -101,7 +132,7 @@ export function buildMenu(sim, engine, ctx) {
     if (space > 0) {
       const got = Math.min(def.yield, amt, space);
       opts.push(opt("gather", `gather-${name}`, `gather ${name} at the ${pl} (+${got})`, def.cost,
-        gatherScore(sim, p.kind, n) - (p.poisonous && tr.wits >= 6 ? 2 : 0), { patch: p.id },
+        gatherScore(sim, p.kind, n) - (p.poisonous && tr.wits >= 6 ? 2 : 0) - penalty * 1.5, { patch: p.id },
         (c) => { c.inv[p.item] = (c.inv[p.item] || 0) + got; }));
     }
   }
@@ -174,11 +205,17 @@ export function buildMenu(sim, engine, ctx) {
     else if (FOOD[p.item]) base = (empty ? 0.3 : 1) * (2 * u(n.hunger) + 0.1);
     else base = gatherScore(sim, p.kind, n) * (empty ? 0.2 : 0.7);
     if (def && def.needs && !ctx.inv[def.needs]) base *= 0.2;
+    const theirs = p.claim && !ownsClaim(sim, p);
+    if (theirs && n.hunger < 70) {
+      base *= 0.6 + 0.4 * u(n.hunger);
+      if (sim.flags.warned && engine.tick - (sim.flags.warned[p.id] ?? -1e9) < CONFIG.dayTicks / 2) base *= 0.3;
+    }
     const score = base / (1 + path.cost / 16);
     const goName = `${p.kind === "water" ? p.label : itemName(p.item, sim)} ${dirName(p.ax - ctx.x, p.ay - ctx.y)}`;
     const why = p.kind === "water" ? " to drink (quenches thirst)" : FOOD[p.item] ? ` to eat ${itemName(p.item, sim)} (fixes hunger)` : "";
     // Distance, direction and amount are in the "I remember" list; the name has the direction.
-    const where = `${patchLabel(p, sim)}${why}${empty ? " (was empty)" : ""}`;
+    const owner = p.claim ? (ownsClaim(sim, p) ? ` (${our}s)`.replace("mys", "mine") : ` (${claimWho(engine, p)}'s)`) : "";
+    const where = `${patchLabel(p, sim)}${owner}${why}${empty ? " (was empty)" : ""}`;
     if (path.cost <= ctx.left) {
       moves.push({
         kind: p.kind,

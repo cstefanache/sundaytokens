@@ -141,7 +141,7 @@ form.askf { display: flex; gap: 4px; margin: 6px 0; }
 .chat p.you b { color: var(--dim); }
 .chat p.them b { color: var(--amber); }
 .dec-r { color: #c9b6ff; margin-bottom: 2px; }
-.ev-fight, .ev-theft, .ev-lie { color: var(--pink); }
+.ev-fight, .ev-theft, .ev-lie, .ev-claim { color: var(--pink); }
 .ev-band, .ev-trade, .ev-social { color: #8fd3ff; }
 .ev-whisper { color: #c9b6ff; }
 

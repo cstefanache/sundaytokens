@@ -128,7 +128,7 @@ thicket, 35 px north".
 | Water | Spring, stream | Unlimited, but only in 2–3 places. Conflict hotspots |
 | | Rain puddles | Temporary |
 | | Seawater | Quenches thirst, hurts health. A trap for low wits |
-| Food, plentiful | Berries | Regrow in about 40 ticks |
+| Food, plentiful | Berries | The most common food, and the first to be claimed |
 | | Roots, grass seeds | Low nutrition |
 | Food, slow | Coconuts | Beach only |
 | | Shellfish | Low tide only |
@@ -142,6 +142,24 @@ thicket, 35 px north".
 | | Flint | Rare, 1–2 outcrops. A status resource |
 | Special | Flowers, herbs | Heal. Flowers raise affinity when given as gifts |
 | | Shipwreck crate | Washes up once with a knife |
+
+**Scarcity.** Each patch regrows at 6.5% of its natural rate (`regenScale`), and a patch
+picked bare rests half a day before it starts again (`fallowTicks`). Fresh water stays
+unlimited. Headless runs with the need-based stub decider, 10 castaways and 10 days on
+three islands:
+
+| Regrowth | Survived 10 days | Starved | Fights | Food left |
+|---|---|---|---|---|
+| Old rate (×1) | all, over 4 days | 0 | 2 in 4 days | about 100% |
+| ×0.035 | 13 of 30 | 14 | 21 | 23–53% |
+| ×0.05 | 15 of 30 | 10, all loners | 41 | 47–57% |
+| ×0.05, desperate loners | 17 of 30 | 5, all loners | 29 | 32–59% |
+| **×0.065 (chosen)** | **25 of 30** | 1 | 13 | 52–63% |
+
+At the old rate food never ran low and there was nothing to fight over. With slower
+regrowth, starvation followed the claims: no band member starved, only loners kept off the
+claimed patches. So starving castaways now stop caring whose food it is, and the more of the
+island they find claimed, the harder they push to join a band (and bands to take them in).
 
 **Crafting** has four recipes:
 - spear = wood + flint (fishing, hunting, fighting)
@@ -196,11 +214,29 @@ away but in sight gets a *walk over to* option.
 | Alliance | 2 | An offer to form a band, or to join the asker's band. The member the others like most leads it |
 | Help | 2 | Joins someone's gathering or building and speeds it up |
 | Steal | 2 | Takes an item, best from a sleeper. Whether they notice depends on their wits |
+| Claim, guard | 2, up to 6 | See *Claims* below |
+| Drive off | 2 | Tells an outsider to leave a claimed patch; they back off or it's a fight |
 | Attack | 3 | Only with a grudge or a very short temper. Code decides it from strength, a spear, health, nearby band mates and dice. Witnesses remember it |
 
 **Offers wait for an answer.** Trades and alliances go to the other sim as a small menu
 of its own (*accept*, *refuse*, sometimes *attack*), answered by the model with the
 other sim's own memories and feelings. The asker waits a few ticks for the reply.
+
+**Claims.** Standing at a food, wood, fibre or flint patch, a castaway can *claim* it, for
+their band or for themselves (two claims each). The patch gets a small flag in the
+claimant's colour, prompts and menus show whose it is ("the coconut palms (the Salt
+Camp's)"), and a claim lapses when none of its owners comes back for two days. Owners get
+two more options:
+
+- **Guard** stays at the patch for a few points, and scores high when an outsider is close.
+- **Drive off** an outsider standing on the patch. Code settles it: they back off (more
+  likely if the owner is stronger, has band mates near or the outsider is timid), or
+  they refuse and it's a fight, with a home-turf bonus for the owner. Someone driven off
+  avoids that patch for half a day, unless they're starving.
+
+Taking from someone else's claim works, but owners who see it lose trust in the taker
+and drop what they were doing, and the event feed reports it. A loner's claims pass to
+the band they join.
 
 **Bands** share shelters, so a band mate's shelter counts as home. Members don't steal
 from or attack each other, and a member who falls out with the leader walks away at
@@ -278,7 +314,7 @@ need stay, and anything cut is shown in the inspector.
   strung together. Chapters are not cut by the two-day history: they are the one record
   of the whole island, saved with it, and rewritten if the page closed mid-chapter.
   **Download** gives the story as Markdown.
-- **Event feed:** alliances, fights, deaths, castaways, discovered lies. Click an event to jump to it.
+- **Event feed:** alliances, claims, fights, deaths, castaways, discovered lies. Click an event to jump to it.
 - **Inspector tabs:**
   - **Decisions:** every menu with its probabilities and any interrupt
   - **Memory:** raw log next to consolidated memory

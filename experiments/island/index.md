@@ -17,8 +17,9 @@ motivation: >
   and nothing runs on a server.
 ---
 
-Castaways wash up on a small island with scarce fresh water, berries that grow back and
-very little flint. Each sim has traits, needs and a life goal. At the start of every turn
+Castaways wash up on a small island with scarce fresh water, food that grows back slowly
+and very little flint. There isn't enough to go round, so castaways claim food patches,
+guard them, drive others off, and band together to hold them. Each sim has traits, needs and a life goal. At the start of every turn
 it gets a budget of action points, and the model picks actions from a short menu, an
 action and what to do right after it, until the budget runs out.
 

@@ -44,6 +44,12 @@ export const CONFIG = {
   seawaterFrom: 60,     // thirst at which drinking seawater is offered
   eatFrom: 15,          // hunger at which eating is offered
 
+  // scarcity: food is meant to run short, so castaways compete for it
+  regenScale: 0.065,      // patches regrow at this share of their natural speed (RES regen)
+  fallowTicks: 120,     // a patch picked bare rests this long before it starts to regrow
+  claimsPerBand: 2,     // patches a band (or a loner) can claim at once
+  claimLapseDays: 2,    // a claim that none of its owners visits for this long lapses
+
   // social life
   social: true,         // offer social actions (talk, trade, ally, steal, attack…)
   talkRange: 4,         // px: close enough to talk, trade, steal or fight

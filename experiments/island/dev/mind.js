@@ -5,7 +5,7 @@
 // fallback text built here, so every feature also works without a model.
 
 import { CONFIG, D } from "./config.js";
-import { itemName } from "./data.js";
+import { itemName, TRAIT_WORDS } from "./data.js";
 import { addLog, traitWords, needWords } from "./sim.js";
 import { rel, relWords, bandOf, bandMembers, leaveBand, homeFor } from "./social.js";
 import { clock } from "./prompt.js";
@@ -51,6 +51,7 @@ const CANNED = {
   accept: ["Deal, {t}.", "All right, {t}. I'm in."],
   refuse: ["No thanks, {t}.", "Not a chance, {t}."],
   help: ["Let me give you a hand, {t}.", "Two pairs of hands are better, {t}."],
+  driveoff: ["This {place} is ours, {t}. Move along.", "Off our {place}, {t}. Now.", "Find your own food, {t}."],
 };
 
 export function speak(engine, sim, target, kind, act, vars = {}) {
@@ -67,6 +68,9 @@ export function speak(engine, sim, target, kind, act, vars = {}) {
     text = (cleanLine(text) || fallback)
       .replace(/\b(Ambrose|Thessaly|Quill|Barnaby|Lucan)\b/g, target.name)
       .replace(new RegExp(`^${sim.name}[,:!]\\s*`), "");
+    // Small models sometimes just recite the castaway's traits back.
+    const low = text.toLowerCase();
+    if (Object.values(TRAIT_WORDS).flat().filter((w) => low.includes(w)).length >= 3) text = fallback;
     if (!text) text = fallback;
     text = text[0].toUpperCase() + text.slice(1);
     if (!sim.alive) return;
@@ -283,7 +287,7 @@ export function ask(engine, sim, question) {
 
 const STORY_RULES = `You are the chronicler of a small island where castaways try to survive. Write the story of one day as a short chapter in past tense and plain words: two short paragraphs, or one if little happened. Use only what the notes say: never invent trades, objects, deaths, fights, alliances or discoveries. Call castaways by name or "they", never "he" or "she". No title, no headings, no lists.`;
 
-const STORY_ORDER = ["death", "fight", "theft", "lie", "band", "castaway", "discovery", "craft", "mishap", "trade", "whisper", "social"];
+const STORY_ORDER = ["death", "fight", "claim", "theft", "lie", "band", "castaway", "discovery", "craft", "mishap", "trade", "whisper", "social"];
 
 export function chronicle(engine, day) {
   const from = (day - 1) * CONFIG.dayTicks, to = day * CONFIG.dayTicks;

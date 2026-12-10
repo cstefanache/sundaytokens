@@ -6,7 +6,7 @@ import { itemName } from "./data.js";
 import { needWords, traitWords, ageWords } from "./sim.js";
 import { dirName } from "./world.js";
 import { patchLabel } from "./actions.js";
-import { bandOf, bandMembers, relWords, sameBand } from "./social.js";
+import { bandOf, bandMembers, relWords, sameBand, ownsClaim, claimWho } from "./social.js";
 
 export const SYSTEM = `You control one castaway on a small island. Each turn you pick actions one at a time from a menu until your action points run out.
 Rules of thumb:
@@ -77,7 +77,8 @@ function describe(sim, engine, ctx) {
     const age = engine.tick - pm.seen, amt = Math.floor(pm.amount);
     const left = p.kind === "water" ? "" : amt <= 0 ? ", empty" : `, ${amt} left`;
     const seen = age < 6 ? "" : `, seen ${ageWords(age)}`;
-    lines.push(`- ${patchLabel(p, sim)} ${d} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)}${left}${seen}${told}`);
+    const claim = p.claim ? (ownsClaim(sim, p) ? (sim.band != null ? ", ours" : ", mine") : `, claimed by ${claimWho(engine, p)}`) : "";
+    lines.push(`- ${patchLabel(p, sim)} ${d} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)}${left}${claim}${seen}${told}`);
   }
 
   const near = engine.sims.filter((o) => o !== sim && o.alive && Math.hypot(o.x - sim.x, o.y - sim.y) <= CONFIG.viewRadius);
