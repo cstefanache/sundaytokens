@@ -1,5 +1,5 @@
 // Island of Small Minds: wires world, engine, decider, renderer and UI together.
-// URL options: ?seed=reef-1234&size=128&sims=8&model=stub|qwen3.5-0.8b|qwen3.5-2b
+// URL options: ?seed=reef-1234&size=128&sims=8&model=stub|qwen3.5-0.8b|qwen3.5-2b&free=1
 // The island is saved in localStorage; opening the page without a seed resumes it.
 
 import { CONFIG, applySize } from "./config.js";
@@ -74,4 +74,6 @@ pickDecider(document.getElementById("picker"), q.get("model")).then((decider) =>
 });
 
 // Handy for poking at the simulation from the console.
-window.island = { world, engine, renderer, ui, CONFIG };
+window.island = { world, engine, renderer, ui, CONFIG,
+  // The intent mind's fixed scenes, asked of the loaded decider (see scenes.js).
+  scenes: (decider) => import("./scenes.js").then((m) => m.runScenes(decider || engine.decider)) };

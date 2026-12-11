@@ -2,13 +2,14 @@
 
 import { CONFIG } from "./config.js";
 import { RES, RECIPES, BUILDINGS, itemName, TRAITS, TERRAIN_NAME } from "./data.js";
-import { needWords, computeBudget, ageWords } from "./sim.js";
-import { clock } from "./prompt.js";
+import { needWords, computeBudget, ageWords, clock } from "./sim.js";
 import { patchLabel } from "./actions.js";
 import { randomSeed } from "./rng.js";
 import { relWords, bandOf, homeFor } from "./social.js";
 import { campsOf, campLabel } from "./camps.js";
 import { clearSave } from "./save.js";
+import { INTENT_SYSTEM, REPLY_SYSTEM, intentSummary } from "./intent.js";
+import { factsOf, factWords } from "./facts.js";
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -471,6 +472,9 @@ export class UI {
     if (sim.lastInterrupt && this.e.tick - sim.lastInterrupt.tick < 30) {
       plan += `<p class="interrupt">interrupted: ${esc(sim.lastInterrupt.reason)}</p>`;
     }
+    // The intent mind: what this castaway wants right now, and why.
+    const it = sim.alive && intentSummary(this.e, sim);
+    if (it) plan = `<p class="intent"><span class="lbl">wants (${esc(it.drive)})</span> <b>${esc(it.label)}</b>${it.progress ? ` <small>· ${esc(it.progress)}</small>` : ""}<br><small>${esc(it.why)} · ${it.turns} turn${it.turns === 1 ? "" : "s"} on it so far</small></p>` + plan;
     root.querySelector(".plan").innerHTML = plan;
   }
 
@@ -496,23 +500,31 @@ export class UI {
     while (box.children.length > list.length && box.children.length > 1) box.lastElementChild.remove();
   }
 
+  // One decision: what the model was told, what it answered, and what that became.
   decisionHtml(d) {
     const e = this.e;
-    const opts = d.menu.map((m) => {
-      const p = d.probs[m.name] || 0;
-      const pct = Math.round(p * 100);
-      return `<div class="opt ${m.name === d.name ? "chosen" : ""}"><span class="bar"><i style="width:${Math.max(1, pct)}%"></i></span><span class="p">${pct}%</span><span class="t"><b>${esc(m.name)}</b> ${esc(m.label)}${m.cost ? ` <small>(${m.cost})</small>` : ""}</span></div>`;
-    }).join("");
-    const then = d.then && d.thenMenu ? `<div class="dec-then">then, in the same answer:</div>` + d.thenMenu.map((m) => {
-      const pct = Math.round((d.thenProbs[m.name] || 0) * 100);
-      return `<div class="opt ${m.name === d.then ? "chosen" : ""}"><span class="bar"><i style="width:${Math.max(1, pct)}%"></i></span><span class="p">${pct}%</span><span class="t"><b>${esc(m.name)}</b> ${esc(m.label)}${m.cost ? ` <small>(${m.cost})</small>` : ""}</span></div>`;
-    }).join("") : "";
-    const cut = d.cut && d.cut.length ? `<details><summary>${d.cut.length} option(s) left off the menu</summary><ul>${d.cut.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></details>` : "";
-    return `<div class="dec">
-      ${d.reply ? `<div class="dec-r">reply: ${esc(d.reply)}</div>` : ""}
-      <div class="dec-h">day ${e.dayAt(d.tick)} ${clock(e, d.tick)} · ${d.reply ? "answer to an offer" : `turn ${d.turn} step ${d.step} · ${d.left}/${d.budget} pts`} · ${d.ms} ms${d.invalid ? ` · <b>invalid answer${d.raw ? `: ${esc(d.raw)}` : ""}</b>` : ""}</div>
-      ${opts}${then}${cut}
-      ${d.prompt ? `<details><summary>prompt</summary><pre>${esc(d.prompt)}</pre></details>` : ""}
+    const model = d.decider && d.decider !== "stub" && d.decider !== "code";
+    const response = model
+      ? `<div class="dec-out">${d.raw ? esc(d.raw) : "<i>(empty answer)</i>"}</div>`
+      : d.decider === "code" ? `<div class="dec-out stub">only one option (no model call)</div>`
+      : `<div class="dec-out stub">stub, no model: picked by need</div>`;
+    const did = `<span>${esc(d.name)}</span>`;
+    // Decisions in saves from before the intent mind have no trigger and no system prompt.
+    const where = d.reply ? `reply to an offer` : d.intent ? `choice · ${d.trigger}` : `turn ${d.turn}`;
+    const system = d.sys === "intent" ? INTENT_SYSTEM : d.sys === "reply" ? REPLY_SYSTEM : "";
+    // Each option with its drive, reason and probability.
+    const opts = d.menu
+      ? `<ul class="dec-opts">${d.menu.map((m) => {
+        const p = d.probs && d.probs[m.name] != null ? Math.round(d.probs[m.name] * 100) : null;
+        return `<li class="${m.name === d.name ? "pick" : ""}"><span class="pb"><i style="width:${p ?? 0}%"></i></span><b>${esc(m.name)}</b>${m.drive ? ` <small class="drv">${esc(m.drive)}</small>` : ""}${p != null ? ` <small>${p}%</small>` : ""}<br><small>${esc(m.label)}${m.why ? `. ${esc(m.why)}` : ""}</small></li>`;
+      }).join("")}</ul>` : "";
+    return `<div class="dec${d.invalid ? " bad" : ""}">
+      <div class="dec-h">day ${e.dayAt(d.tick)} ${clock(e, d.tick)} · ${where}${d.ms != null ? ` · ${d.ms} ms` : ""}</div>
+      ${d.reply ? `<div class="dec-r">${esc(d.reply)}</div>` : ""}
+      ${response}
+      ${opts}
+      <div class="dec-did">→ ${did}${d.invalid ? ` <b>(invalid answer)</b>` : ""}</div>
+      ${d.prompt ? `<details class="dec-p"><summary>prompt</summary><pre class="sys">${esc(system)}</pre><pre>${esc(d.prompt)}</pre></details>` : ""}
     </div>`;
   }
 
@@ -540,7 +552,14 @@ export class UI {
     const log = sim.log.slice(-40).reverse()
       .map((l) => `<li class="${l.whisper ? "whisper" : l.imp >= 0.7 ? "imp" : ""}"><small>day ${e.dayAt(l.tick)} ${clock(e, l.tick)}</small> ${esc(l.text)}</li>`).join("");
     const biomes = [...sim.biomesSeen].map((t) => TERRAIN_NAME[t]).join(", ");
+    const facts = factsOf(sim).slice().sort((a, b) => b.str - a.str)
+      .map((f) => `<li><small class="fk">${esc(f.kind)}${f.held ? " · held" : ""}</small> ${esc(factWords(e, sim, f))} <small>· ${Math.round(f.str * 100)}%</small></li>`).join("");
+    const mind = sim.mind && sim.mind.history.length ? sim.mind.history.slice(-8).reverse()
+      .map((h) => `<li><small>day ${e.dayAt(h.tick)} ${clock(e, h.tick)}</small> ${esc(h.name)} <small>(${esc(h.drive)}) ← ${esc(h.trigger)}${h.outcome ? ` → ${esc(h.outcome)}` : ""}${h.why ? `: ${esc(h.why)}` : ""}</small></li>`).join("") : "";
+    const night = sim.lastNightMove ? ` <small>· last night: ${esc(sim.lastNightMove.verb.toLowerCase())} ${esc(sim.lastNightMove.name)}</small>` : "";
     const html = `
+      ${facts ? `<h4>On their mind (facts)${night}</h4><ul class="mem facts">${facts}</ul>` : ""}
+      ${mind ? `<h4>What they set out to do</h4><ul class="mem">${mind}</ul>` : ""}
       <h4>Kept after sleeping${sleep}</h4>
       ${sim.whisper ? `<p class="whisper">On their mind: “${esc(sim.whisper.text)}” <small>(your whisper, decided tonight)</small></p>` : ""}
       <h5>Diary</h5><ul class="mem">${diary || "<li class='hint'>Nothing yet. Notes are written when they sleep at night.</li>"}</ul>

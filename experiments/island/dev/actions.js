@@ -5,11 +5,13 @@ import { CONFIG, D } from "./config.js";
 import { RES, FOOD, RECIPES, BUILDINGS, TOOL_BONUS, itemName } from "./data.js";
 import { dijkstra, pathTo, truncatePath } from "./path.js";
 import { nearFresh, nearSea, dirName, isPassable } from "./world.js";
-import { capacity, carried, ageWords } from "./sim.js";
+import { capacity, carried } from "./sim.js";
 import { socialOptions, homeFor, ownsClaim, claimOwners, claimWho, warnedOff, bandOf, bandMembers, contested } from "./social.js";
-import { campAt, campsOf, campLabel, canFoundCamp, holds, friendlyTo, buildingsIn, missing, missingWords, supply, ready, storeOf, depositable, storeFood, storeBest, rackNear, holderName } from "./camps.js";
+import { campAt, campsOf, campLabel, canFoundCamp, holds, friendlyTo, buildingsIn, missing, missingWords, supply, storeOf, depositable, storeFood, storeBest, rackNear, holderName } from "./camps.js";
 
 const u = (v) => Math.max(0, Math.min(100, v)) / 100;
+const FRIENDLY = new Set(["talk", "gift", "trade", "ally", "pact", "help"]);
+const HOSTILE = new Set(["lie", "steal", "attack"]);
 
 export function newPlanCtx(sim, engine) {
   return {
@@ -50,12 +52,14 @@ function baseGather(sim, kind, n, g) {
 }
 
 // Every option has a short action name; the model answers with one of these names.
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-function opt(type, name, label, cost, score, step, project) {
+export function opt(type, name, label, cost, score, step, project) {
   return { type, name: slug(name), label, cost, score, step: { ...step, type: step.type || type, label, cost }, project };
 }
 
+// Every action possible right now, from where the plan has got to (`ctx`). An intent's plan
+// picks its next step from this list; scores only rank options of the same kind.
 export function buildMenu(sim, engine, ctx) {
   const world = engine.world;
   const n = ctx.needs, tr = sim.traits, g = sim.goal.id;
@@ -72,15 +76,11 @@ export function buildMenu(sim, engine, ctx) {
     (d <= p.r + D(3) ? here : far).push({ p, m, d });
   }
 
-  // Small models love the word "drink", so water is only on the menu when it could help:
-  // fresh water once a little thirsty, seawater only in real need.
-  if (n.thirst < CONFIG.drinkFrom) {
-    // not thirsty: no drinking options
-  } else if (nearFresh(world, ctx.x, ctx.y, Math.round(D(3)))) {
+  if (nearFresh(world, ctx.x, ctx.y, Math.round(D(3)))) {
     const src = here.find((h) => h.p.kind === "water");
     opts.push(opt("drink", "drink", `drink fresh water from the ${src ? src.p.label : "stream"} (quenches thirst)`, 1, 3 * u(n.thirst) + 0.05, {},
       (c) => { c.needs.thirst = Math.max(0, c.needs.thirst - 45); }));
-  } else if (n.thirst >= CONFIG.seawaterFrom && nearSea(world, ctx.x, ctx.y, Math.round(D(3)))) {
+  } else if (nearSea(world, ctx.x, ctx.y, Math.round(D(3)))) {
     opts.push(opt("drinkSea", "drink-seawater", "drink salty seawater (quenches a little, hurts health)", 1, 2 * u(n.thirst) - tr.wits * 0.12 - 0.3, {},
       (c) => { c.needs.thirst = Math.max(0, c.needs.thirst - 25); c.needs.health -= 8; }));
   }
@@ -112,7 +112,7 @@ export function buildMenu(sim, engine, ctx) {
     } else if (mine) tag = ` (${our}s)`.replace("mys", "mine");
     const pl = patchLabel(p, sim) + tag;
     const food = FOOD[p.item];
-    if (food && n.hunger >= CONFIG.eatFrom) {
+    if (food) {
       const eatN = Math.max(1, Math.min(def.yield, amt, Math.ceil(n.hunger / food.hunger)));
       const bad = p.poisonous && tr.wits >= 6 ? -3 : 0;
       opts.push(opt("forage", `eat-${name}`, `eat ${name} at the ${pl} (fixes hunger)${def.risk ? " (risky climb)" : ""}`, def.cost,
@@ -135,7 +135,7 @@ export function buildMenu(sim, engine, ctx) {
   for (const [item, count] of Object.entries(ctx.inv)) {
     if (!count) continue;
     const food = FOOD[item];
-    if (food && n.hunger >= CONFIG.eatFrom) {
+    if (food) {
       const name = itemName(item, sim);
       const bad = item === "toadstools" && tr.wits >= 6 ? -3 : 0;
       const label = fireNear ? `roast and eat ${name} by the fire (fixes hunger well, carrying ${count})` : `eat ${name} I carry (fixes hunger, ${count} left)`;
@@ -147,7 +147,7 @@ export function buildMenu(sim, engine, ctx) {
         }));
     }
   }
-  if (ctx.inv.water && n.thirst >= CONFIG.drinkFrom) {
+  if (ctx.inv.water) {
     opts.push(opt("sip", "drink-from-waterskin", `drink from my waterskin (quenches thirst, ${ctx.inv.water} left)`, 1, 2.8 * u(n.thirst),
       {}, (c) => { c.inv.water--; c.needs.thirst = Math.max(0, c.needs.thirst - 30); }));
   }
@@ -271,12 +271,12 @@ export function buildMenu(sim, engine, ctx) {
     score /= 1 + path.cost / 30;
     const where = campLabel(engine, camp, sim);
     if (path.cost <= ctx.left) {
-      moves.push({ kind: "camp", o: opt("move", `go-camp-${dirName(tx - ctx.x, ty - ctx.y)}`, `walk back to ${where}${why}, ${dirName(tx - ctx.x, ty - ctx.y)}`, path.cost, score, { path: path.points }, (c) => { c.x = tx; c.y = ty; }) });
+      moves.push({ kind: "camp", o: opt("move", `go-camp-${dirName(tx - ctx.x, ty - ctx.y)}`, `walk back to ${where}${why}, ${dirName(tx - ctx.x, ty - ctx.y)}`, path.cost, score, { path: path.points, camp: camp.id, site: brings ? site.id : null }, (c) => { c.x = tx; c.y = ty; }) });
     } else if (ctx.left >= 3) {
       const part = truncatePath(path, ctx.left);
       if (!part || part.cost < 3) continue;
       const [ex, ey] = part.end;
-      moves.push({ kind: "camp", o: opt("move", `go-camp-${dirName(tx - ctx.x, ty - ctx.y)}`, `head back toward ${where}${why}, ${path.cost} pts away`, part.cost, score * 0.9, { path: part.points }, (c) => { c.x = ex; c.y = ey; }) });
+      moves.push({ kind: "camp", o: opt("move", `go-camp-${dirName(tx - ctx.x, ty - ctx.y)}`, `head back toward ${where}${why}, ${path.cost} pts away`, part.cost, score * 0.9, { path: part.points, camp: camp.id, site: brings ? site.id : null }, (c) => { c.x = ex; c.y = ey; }) });
     }
   }
   for (const f of world.fires) {
@@ -291,13 +291,7 @@ export function buildMenu(sim, engine, ctx) {
         (c) => { c.x = f.x; c.y = f.y; }),
     });
   }
-  // Keep the two best moves per kind of place.
-  moves.sort((a, b) => b.o.score - a.o.score);
-  const perKind = {};
-  for (const m of moves) {
-    perKind[m.kind] = (perKind[m.kind] || 0) + 1;
-    if (perKind[m.kind] <= 2) opts.push(m.o);
-  }
+  for (const m of moves) opts.push(m.o);
 
   // --- exploring ----------------------------------------------------------
   const knowsWater = [...sim.places.values()].some((m) => world.patches[m.id].kind === "water");
@@ -319,34 +313,33 @@ export function buildMenu(sim, engine, ctx) {
   }
 
   // --- other castaways ------------------------------------------------------
-  if (CONFIG.social) opts.push(...socialOptions(sim, engine, ctx, opt));
+  if (CONFIG.social) {
+    // The island's chattiness and temper lean the scores, which decide what makes the menu.
+    for (const o of socialOptions(sim, engine, ctx, opt)) {
+      if (FRIENDLY.has(o.type)) o.score += CONFIG.chatBias;
+      else if (HOSTILE.has(o.type)) o.score += CONFIG.conflictBias;
+      else if (o.type === "driveoff") o.score += CONFIG.conflictBias / 2;
+      opts.push(o);
+    }
+  }
 
   // --- assemble -----------------------------------------------------------
   for (let i = opts.length - 1; i >= 0; i--) {
     if (opts[i].type !== "sleep" && opts[i].cost > ctx.left) opts.splice(i, 1);
   }
-  opts.sort((a, b) => b.score - a.score);
-  // Need scores decide which options make the cut; the order is shuffled, because small
-  // models lean heavily on whatever is listed first.
-  const kept = opts.slice(0, CONFIG.menuMax - 1);
-  const cut = opts.slice(CONFIG.menuMax - 1);
-  if (CONFIG.shuffleMenu) {
-    for (let i = kept.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [kept[i], kept[j]] = [kept[j], kept[i]];
-    }
-  }
-  const end = opt("end", "wait", "end turn (wait and rest)", 0, 0.15, {});
-  kept.push(end);
-  // Names must be unique: a second "go-berries-north" becomes "go-berries-north-2".
+  opts.push(opt("end", "wait", "end turn (wait and rest)", 0, 0.15, {}));
+  return uniqueNames(opts);
+}
+
+// Names must be unique: a second "go-berries-north" becomes "go-berries-north-2".
+function uniqueNames(menu) {
   const seen = new Map();
-  for (const o of kept) {
+  for (const o of menu) {
     const k = (seen.get(o.name) || 0) + 1;
     seen.set(o.name, k);
     if (k > 1) o.name = `${o.name}-${k}`;
   }
-  kept.cut = cut.map((o) => o.label);
-  return kept;
+  return menu;
 }
 
 // What my camps' open sites still lack, beyond what I carry and what their stores hold.
@@ -369,7 +362,7 @@ const toolBonus = (inv, kind) => Object.entries(TOOL_BONUS[kind] || {}).reduce((
 export { toolBonus };
 
 // How badly a camp wants each building, or null when it can't have another.
-function siteWant(engine, sim, camp, kind, ctx) {
+export function siteWant(engine, sim, camp, kind, ctx) {
   const n = ctx.needs, g = sim.goal.id;
   const all = buildingsIn(engine, camp);
   const have = all.filter((b) => b.kind === kind).length;
@@ -466,7 +459,7 @@ function campOptions(sim, engine, ctx, opts) {
           (c) => { for (const [k, v] of Object.entries(dep)) { c.inv[k] -= v; if (!c.inv[k]) delete c.inv[k]; } }));
       }
       const food = storeFood(b);
-      if (food && n.hunger >= CONFIG.eatFrom) {
+      if (food) {
         const smoked = rackNear(engine, sim, ctx.x, ctx.y);
         opts.push(opt("storeEat", `eat-stored-${food}`, `eat ${food} from ${sim.band != null ? "our" : "my"} store${smoked ? ", smoked on the rack" : ""} (fixes hunger, ${b.items[food]} there)`, 1,
           2.5 * u(n.hunger) + 0.1, { building: b.id, item: food, cooked: smoked },
@@ -480,13 +473,19 @@ function campOptions(sim, engine, ctx, opts) {
       if (friendly) continue;
       const watcher = engine.sims.find((o) => o.alive && holds(o, b) && Math.hypot(o.x - ctx.x, o.y - ctx.y) <= CONFIG.viewRadius);
       opts.push(opt("raid", `take-from-store`, `take ${loot} from ${who} store${watcher ? ` (${watcher.name} is watching)` : ""}`, 2,
-        (b.camp == null ? 1 : -0.1 + (10 - tr.generosity) * 0.05 + u(n.hunger) * (FOOD[loot] ? 1.2 : 0.2) - (watcher ? 0.6 + (10 - tr.courage) * 0.05 : 0)),
+        (b.camp == null ? 1 : -0.1 + (10 - tr.generosity) * 0.05 + u(n.hunger) * (FOOD[loot] ? 1.2 : 0.2) - (watcher ? 0.6 + (10 - tr.courage) * 0.05 : 0)) + CONFIG.conflictBias,
         { building: b.id, item: loot }, (c) => { c.inv[loot] = (c.inv[loot] || 0) + Math.min(3, b.items[loot]); }));
     }
   }
 }
 
+// What a step was, in plain words, for the free-text prompt: the label without its
+// bracketed notes ("drink fresh water from the pond").
+const plainLabel = (o) => o.label.replace(/\s*\([^)]*\)/g, "").replace(/,\s*\d+ pts away$/, "").trim();
+
 export function applyOption(o, ctx) {
+  ctx.said = ctx.said ? ctx.said.slice() : [];
+  ctx.said.push(plainLabel(o));
   if (o.type === "sleep" || o.type === "end") {
     ctx.steps.push(o.name);
     ctx.left = 0;
@@ -496,19 +495,6 @@ export function applyOption(o, ctx) {
   ctx.tickAt += o.cost;
   if (o.project) o.project(ctx);
   ctx.steps.push(o.name);
-}
-
-// What could come right after option `o`: the best few options of the menu as it would be
-// once `o` is done. Lets one model call plan two steps. Ending the turn is left out: the
-// small model picked "then wait" for almost half its answers, so it stays a full choice.
-// Sleeping is left out for the same reason.
-export function followUps(sim, engine, ctx, o) {
-  if (o.type === "end" || o.type === "sleep") return [];
-  const c = { ...ctx, inv: { ...ctx.inv }, needs: { ...ctx.needs }, steps: ctx.steps.slice() };
-  applyOption(o, c);
-  if (c.left <= 0) return [];
-  const menu = buildMenu(sim, engine, c);
-  return menu.filter((m) => m.type !== "end" && m.type !== "sleep").sort((a, b) => b.score - a.score).slice(0, CONFIG.followUps);
 }
 
 export function exploredIndex(world, x, y) {

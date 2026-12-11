@@ -4,6 +4,13 @@ import { CONFIG } from "./config.js";
 import { GOALS, NAMES, SKIN, TRAITS, TRAIT_WORDS, TOOLS, WEIGHTLESS, backstory } from "./data.js";
 import { RES } from "./data.js";
 
+// "07:30" for a tick.
+export function clock(engine, tick) {
+  const h = engine.hourAt(tick);
+  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
 let nextId = 1;
 export function setNextSimId(n) { nextId = Math.max(nextId, n); }
 
@@ -122,6 +129,7 @@ export function remember(sim, patch, tick, engine) {
     // One stream has many access points; only the first one is news.
     const again = patch.kind === "water" && [...sim.everSeen].some((id) => id !== patch.id && engine.world.patches[id].label === patch.label);
     if (!again) addLog(sim, tick, `found ${/s$/.test(patch.label) ? "" : "a "}${patch.label}`, imp);
+    if (engine.onFind) engine.onFind(sim, patch);
     if (patch.kind === "flint" && !engine.flintFound) {
       engine.flintFound = true;
       engine.emit("discovery", `${sim.name} found the island's flint`, sim);
@@ -129,10 +137,14 @@ export function remember(sim, patch, tick, engine) {
   }
   if (sim.places.size > CONFIG.memoryPlaces) {
     let worst = null, ws = Infinity;
+    // A kind remembered many times over (a long stream has many spots) is worth less each
+    // time, so the water doesn't crowd out every food and material.
+    const count = {};
+    for (const m of sim.places.values()) { const k = engine.world.patches[m.id].kind; count[k] = (count[k] || 0) + 1; }
     for (const m of sim.places.values()) {
       const p = engine.world.patches[m.id];
       // Places in view right now are the last to go, so a crowded view doesn't thrash.
-      const s = (KIND_VALUE[p.kind] || 0.3) - (tick - m.seen) / 400 + (m.seen === tick ? 10 : 0);
+      const s = (KIND_VALUE[p.kind] || 0.3) - (tick - m.seen) / 400 + (m.seen === tick ? 10 : 0) - 0.45 * Math.max(0, count[p.kind] - 2);
       if (s < ws) { ws = s; worst = m.id; }
     }
     sim.places.delete(worst);
@@ -153,7 +165,4 @@ export function ageWords(ticks) {
   return `${Math.floor(ticks / d)} days ago`;
 }
 
-export function isFoodPatch(kind) {
-  return ["berries", "roots", "coconuts", "shellfish", "mushrooms", "eggs", "fish", "garden"].includes(kind);
-}
 export { RES };

@@ -75,7 +75,7 @@ export class StubDecider {
   }
 
   pick({ options }) {
-    const temp = 0.45;
+    const temp = 0.45 * CONFIG.llmTemperature / 0.4;   // follows the island's "decisions" setting
     const max = Math.max(...options.map((o) => o.score));
     const ex = options.map((o) => Math.exp((o.score - max) / temp));
     const sum = ex.reduce((a, b) => a + b, 0);

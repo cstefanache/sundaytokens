@@ -6,9 +6,9 @@
 
 import { CONFIG, D } from "./config.js";
 import { itemName, TRAIT_WORDS } from "./data.js";
-import { addLog, traitWords, needWords } from "./sim.js";
+import { addLog, traitWords, needWords, clock } from "./sim.js";
 import { rel, relWords, bandOf, bandMembers, leaveBand, homeFor } from "./social.js";
-import { clock } from "./prompt.js";
+import { fadeFacts, nightFacts, applyNightMove, parseNightMove, fallbackNightMove, factWords } from "./facts.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -27,24 +27,54 @@ function textBusy(engine) {
 }
 
 // --- spoken lines --------------------------------------------------------------------
-const SPEECH_RULES = `You write the one line a castaway says out loud while doing something. Under 15 words. Speak to the other person directly, about what you are doing. Never describe yourself or list your traits. Use the person's name or "you", never "he" or "she". No quotes, no narration.
+// The model gets the scene in the second person ("You are starving. Mara is a friend.")
+// and a tone, never the castaway's own name or trait list: small models tend to copy
+// whatever they are shown about the speaker into the line ("Teo, quick on my feet").
+// The examples are given as earlier turns of the chat, in exactly the same format.
+const SPEECH_RULES = `You write one line of dialogue for a castaway on a desert island, spoken out loud to another castaway right now.
+- At most 15 words of plain, everyday speech, like a tired, real person.
+- Talk about what you are doing, what you need or what you want from them.
+- Call them by their name or "you". Never say your own name, never describe yourself or your character.
+- Reply with the spoken line only: no quotes, no labels, no narration.`;
 
-Examples:
-Doing: telling Ambrose about the spring
-Line: Ambrose, there's fresh water at the spring. Go before dark.
-Doing: giving Thessaly 1 flowers
-Line: Picked these by the meadow. They're for you, Thessaly.
-Doing: offering Quill 2 wood for 1 fish
-Line: Two good logs for one fish, Quill. Fair?
-Doing: attacking Barnaby
-Line: You stole from me, Barnaby. Never again!
-Doing: chatting with Lucan
-Line: Still alive, Lucan? This island is trying to kill us.`;
+const SPEECH_EXAMPLES = [
+  ["Scene: You are thirsty. Ambrose is a friend. You are telling Ambrose about the spring.\nTone: warm", "Ambrose, there's fresh water up at the spring. Go before dark."],
+  ["Scene: Thessaly is someone you like. You are giving Thessaly 2 berries.\nTone: shy", "I picked too many berries. Here, Thessaly, take some."],
+  ["Scene: You are starving. Quill is a stranger. You are offering Quill 2 wood for 1 fish.\nTone: blunt", "I need food, Quill. Two logs for one fish. Deal?"],
+  ["Scene: Barnaby is your enemy you don't trust. You are attacking Barnaby.\nTone: hot-headed", "You stole from me, Barnaby. Never again!"],
+  ["Scene: Lucan is someone you barely know. You are chatting with Lucan.\nTone: plain", "Still alive, Lucan? Found anything to eat around here?"],
+];
+const EXAMPLE_NAMES = /\b(Ambrose|Thessaly|Quill|Barnaby|Lucan)\b/g;
+
+// One or two words for how a castaway talks, from its strongest traits.
+function tone(sim) {
+  const t = sim.traits, out = [];
+  if (t.temper >= 7) out.push("hot-headed");
+  else if (t.temper <= 3) out.push("calm");
+  if (t.sociability >= 7) out.push("chatty");
+  else if (t.sociability <= 3) out.push("curt");
+  if (t.courage <= 3) out.push("nervous");
+  if (t.generosity >= 7) out.push("kind");
+  else if (t.generosity <= 3) out.push("guarded");
+  return out.slice(0, 2).join(", ") || "plain";
+}
+
+function needLine(sim) {
+  const n = sim.needs, out = [];
+  if (n.thirst >= 80) out.push("You are desperately thirsty.");
+  else if (n.thirst >= 60) out.push("You are thirsty.");
+  if (n.hunger >= 80) out.push("You are starving.");
+  else if (n.hunger >= 60) out.push("You are hungry.");
+  if (n.health < 30) out.push("You are badly hurt.");
+  return out.join(" ");
+}
 
 const CANNED = {
-  talk: ["Hey {t}. How are you holding up?", "{t}! There's a {place} that way, worth a look.", "Hard day, {t}. Have you found water?"],
+  talk: ["Hey {t}. How are you holding up?", "{t}! There's a {place} that way, worth a look.", "Hard day, {t}. Have you found water?", "Seen anything to eat, {t}?"],
+  hungry: ["{t}, got any food to spare? I'm starving.", "Have you eaten today, {t}? I haven't."],
+  thirsty: ["{t}, where's fresh water? I'm parched.", "Any water near here, {t}? My throat's dry."],
   lie: ["The {place}? Full of food, {t}. Go see.", "Trust me, {t}, the {place} is loaded."],
-  gift: ["Here, {t}. Take these {item}.", "For you, {t}. No strings."],
+  gift: ["Here, {t}. Have some {item}.", "Some {item} for you, {t}. No strings."],
   trade: ["{t}, a fair swap: my {item} for yours?", "Let's trade, {t}."],
   ally: ["Stick with me, {t}. We'll last longer together.", "{t}, join us. Safer in numbers."],
   pact: ["Our bands should stand together, {t}.", "Share the land with us, {t}, and we'll have your back."],
@@ -53,26 +83,41 @@ const CANNED = {
   refuse: ["No thanks, {t}.", "Not a chance, {t}."],
   help: ["Let me give you a hand, {t}.", "Two pairs of hands are better, {t}."],
   driveoff: ["This {place} is ours, {t}. Move along.", "Off our {place}, {t}. Now.", "Find your own food, {t}."],
+  askfor: ["{t}, could you spare some {item}?", "Any {item} to spare, {t}? I'd owe you."],
+  demand: ["{t}, give me back my {item}. I know it was you.", "That's my {item}, {t}. Hand it over."],
+  helpme: ["{t}, give me a hand with the building?", "Help me finish this, {t}. It's for all of us."],
 };
+
+// Throws out lines that talk about the speaker instead of to the other person, or that
+// copy the prompt back. Returns the cleaned line or null.
+function checkLine(text, sim, target, scene) {
+  if (!text) return null;
+  text = text.replace(EXAMPLE_NAMES, target.name).replace(/^(Line|Reply|Answer|Scene|Tone)\s*:\s*/i, "");
+  const low = text.toLowerCase();
+  if (new RegExp(`\\b${sim.name}\\b`, "i").test(text)) return null;
+  if (/\b(scene|tone)\s*:|^you are\b/i.test(text)) return null;
+  if (Object.values(TRAIT_WORDS).flat().filter((w) => low.includes(w)).length >= 2) return null;
+  // five words in a row taken from the scene: it is echoing, not speaking
+  const words = scene.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(Boolean);
+  for (let k = 0; k + 5 <= words.length; k++) if (low.includes(words.slice(k, k + 5).join(" "))) return null;
+  return text;
+}
 
 export function speak(engine, sim, target, kind, act, vars = {}) {
   if (!CONFIG.speech || !sim.alive) return;
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const fallback = pick(CANNED[kind] || CANNED.talk)
+  const n = sim.needs;
+  const pool = kind === "talk" && n.thirst >= 80 ? CANNED.thirsty : kind === "talk" && n.hunger >= 80 ? CANNED.hungry : CANNED[kind] || CANNED.talk;
+  const fallback = pick(pool)
     .replace("{t}", target.name).replace("{place}", vars.place || "spot").replace("{item}", vars.item || "things");
-  const urgent = sim.needs.thirst >= 80 ? " I am desperately thirsty." : sim.needs.hunger >= 80 ? " I am starving." : "";
-  const messages = [
-    { role: "system", content: SPEECH_RULES },
-    { role: "user", content: `Me: ${sim.name}, ${traitWords(sim)}.${urgent}\n${target.name} is ${relWords(sim, target)}.\nDoing: ${act}\nLine:` },
-  ];
+  const rel = relWords(sim, target).replace(/\bmy enemy\b/, "your enemy").replace(/\bI (don't )?trust\b/, (m, no) => `you ${no || ""}trust`);
+  const doing = act.replace(/\bme\b/g, "you").replace(/\bmy\b/g, "your").replace(/\bour\b/g, "your");
+  const scene = `${needLine(sim)} ${target.name} is ${rel}. You are ${doing}.`.trim();
+  const messages = [{ role: "system", content: SPEECH_RULES }];
+  for (const [u, a] of SPEECH_EXAMPLES) messages.push({ role: "user", content: u }, { role: "assistant", content: a });
+  messages.push({ role: "user", content: `Scene: ${scene}\nTone: ${tone(sim)}` });
   const deliver = (text) => {
-    text = (cleanLine(text) || fallback)
-      .replace(/\b(Ambrose|Thessaly|Quill|Barnaby|Lucan)\b/g, target.name)
-      .replace(new RegExp(`^${sim.name}[,:!]\\s*`), "");
-    // Small models sometimes just recite the castaway's traits back.
-    const low = text.toLowerCase();
-    if (Object.values(TRAIT_WORDS).flat().filter((w) => low.includes(w)).length >= 3) text = fallback;
-    if (!text) text = fallback;
+    text = checkLine(cleanLine(text, 18), sim, target, scene) || fallback;
     text = text[0].toUpperCase() + text.slice(1);
     if (!sim.alive) return;
     sim.speech = { text, tick: engine.tick, to: target.id };
@@ -81,7 +126,7 @@ export function speak(engine, sim, target, kind, act, vars = {}) {
     addLog(sim, engine.tick, `said to ${target.name}: "${text}"`, 0.3);
     if (target.alive) addLog(target, engine.tick, `${sim.name} said: "${text}"`, 0.35);
   };
-  if (textBusy(engine) || !engine.decider.text) { deliver(fallback); return; }
+  if (!CONFIG.speechModel || (textBusy(engine) && !CONFIG.speechAlways) || !engine.decider.text) { deliver(fallback); return; }
   engine.decider.text({ simId: sim.id, what: `speaking to ${target.name}`, messages, maxTokens: CONFIG.speechTokens, fallback }).then(deliver);
 }
 
@@ -122,6 +167,10 @@ export function consolidate(engine, sim) {
   const q = sleepQuality(engine, sim);
   sim.lastConsolidated = t;
   sim.lastSleep = { tick: t, q };
+  // Facts the day didn't touch fade; the ones still on my mind can be held or let go below.
+  fadeFacts(engine, sim, since);
+  const onMind = nightFacts(engine, sim);
+  const moveFb = fallbackNightMove(engine, sim);
 
   // Better sleep keeps more of the day.
   const keepN = 3 + Math.round(5 * q);
@@ -173,7 +222,7 @@ export function consolidate(engine, sim) {
   for (const l of top) for (const [re, lesson] of LESSONS) if (!lessonFb && re.test(l.text)) lessonFb = lesson;
   const opinionsFb = people.filter((o) => Math.abs(rel(sim, o).aff) >= 20)
     .map((o) => [o.name, rel(sim, o).aff > 0 ? `${o.name} has been good to me.` : `I don't like ${o.name}.`]);
-  const fallbackText = [`DIARY: ${diaryFb}`, lessonFb ? `LESSON: ${lessonFb}` : "", ...opinionsFb.map(([nm, s]) => `OPINION ${nm}: ${s}`)].filter(Boolean).join("\n");
+  const fallbackText = [`DIARY: ${diaryFb}`, lessonFb ? `LESSON: ${lessonFb}` : "", ...opinionsFb.map(([nm, s]) => `OPINION ${nm}: ${s}`), moveFb ? `${moveFb.verb} ${moveFb.name}` : ""].filter(Boolean).join("\n");
 
   const lines = [
     `I am ${sim.name}, ${traitWords(sim)}. My life goal: ${sim.goal.text}.`,
@@ -182,9 +231,11 @@ export function consolidate(engine, sim) {
   ];
   if (whisperKept) lines.push(`- a voice in my head told me: "${whisperKept}"`);
   if (people.length) lines.push(`People today: ${people.map((o) => `${o.name} (${relWords(sim, o)})`).join(", ")}.`);
+  if (onMind.length) lines.push(`On my mind: ${onMind.map((f) => factWords(engine, sim, f)).join("; ")}.`);
   lines.push("", "Write my notes for tonight.");
   const messages = [
-    { role: "system", content: "You write a castaway's private notes before sleep, in first person. Write exactly one line starting with DIARY: (what happened and how I feel). Then at most one line starting with LESSON: (something to remember for survival). Then at most two lines like OPINION Name: (what I think of a person named above). Each line under 20 words." },
+    { role: "system", content: "You write a castaway's private notes before sleep, in first person. Write exactly one line starting with DIARY: (what happened and how I feel). Then at most one line starting with LESSON: (something to remember for survival). Then at most two lines like OPINION Name: (what I think of a person named above). Each line under 20 words." +
+      (onMind.length ? " Last, if someone is on my mind, you may add one line: HOLD Name (I won't let it go) or FORGIVE Name (I let it go)." : "") },
     { role: "user", content: lines.join("\n") },
   ];
 
@@ -209,6 +260,10 @@ export function consolidate(engine, sim) {
       m.opinions.set(name, { day, text: op });
       while (m.opinions.size > CONFIG.opinionsKept) m.opinions.delete(m.opinions.keys().next().value);
     }
+    // The one move the night gets on facts: hold on to someone, or forgive them.
+    const move = parseNightMove(text || fallbackText);
+    const allowed = move && onMind.some((f) => engine.simById(f.who)?.name.toLowerCase() === move.name.toLowerCase());
+    sim.lastNightMove = allowed ? applyNightMove(engine, sim, move) : null;
     addLog(sim, engine.tick, `slept and sorted my memories (sleep ${Math.round(q * 100)}%)`, 0.1);
   };
   if (!engine.decider.text) { apply(fallbackText); return; }

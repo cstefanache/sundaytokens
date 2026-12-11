@@ -1,7 +1,7 @@
 // Start screen: choose which mind drives the castaways, download it, report progress.
 
 import { CacheManager } from "@wllama/wllama";
-import { MODELS, LlmDecider, PairDecider, hasWebGPU } from "./llm.js";
+import { MODELS, LlmDecider, hasWebGPU } from "./llm.js";
 import { StubDecider } from "./decider.js";
 
 const KEY = "island:model";
@@ -38,10 +38,8 @@ export function pickDecider(root, preset) {
     const suggest = known || (gpu || threads >= 8 ? MODELS[1].id : MODELS[0].id);
 
     const cards = MODELS.map((m) => {
-      const parts = m.parts ? Object.values(m.parts) : [m];
-      const missing = parts.filter((p) => !cached.some((u) => u.includes(p.file)));
-      const isCached = !missing.length;
-      const needMB = missing.reduce((a, p) => a + p.sizeMB, 0);
+      const isCached = cached.some((u) => u.includes(m.file));
+      const needMB = m.sizeMB;
       return `<button class="model ${m.id === suggest ? "suggested" : ""}" data-id="${m.id}">
         <b>${esc(m.name)}</b>
         <span>${isCached ? "downloaded, loads in seconds" : `${needMB} MB download, once`}</span>
@@ -81,8 +79,8 @@ export function pickDecider(root, preset) {
       progress.hidden = false;
       err.hidden = true;
       msg.textContent = `Loading ${model.name}…`;
-      const d = model.parts ? new PairDecider(model) : new LlmDecider(model);
-      let stage = model.name;
+      const d = new LlmDecider(model);
+      const stage = model.name;
       try {
         await d.load((loaded, total) => {
           const pct = total ? Math.round((loaded / total) * 100) : 0;
@@ -90,7 +88,7 @@ export function pickDecider(root, preset) {
           msg.textContent = pct >= 100
             ? `Starting ${stage}…`
             : `Downloading ${stage}: ${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} MB`;
-        }, (name) => { stage = name; msg.textContent = `Loading ${name}…`; });
+        });
         remember(id);
         root.hidden = true;
         resolve(d);

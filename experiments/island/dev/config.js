@@ -13,13 +13,8 @@ export const CONFIG = {
   baseBudget: 25,       // action points (ticks of free roaming) per turn before condition modifiers
   minBudget: 12,
   maxBudget: 35,
-  menuMax: 9,           // options in a decision menu, "end turn" included (each costs ~20 prompt tokens)
   zoomSpeed: 0.3,       // wheel and pinch zoom, as a share of one zoom step (about x1.4) per mouse-wheel notch
   saveEveryMs: 10000,   // how often the island is saved to localStorage
-  twoStep: true,        // the model picks an option and what to do right after it, in one call
-  followUps: 3,         // "then" choices listed per option
-  promptPlaces: 6,      // remembered places listed in a decision prompt, nearest first
-  shuffleMenu: true,    // random option order; listed first = picked more often by small models
   maxTripPoints: 60,    // how far (in points) a sim plans "head toward" trips to remembered places
 
   tickMs: 500,          // target time per tick at 1× speed
@@ -38,16 +33,29 @@ export const CONFIG = {
 
   llmParallel: 2,       // wllama slots: at most this many castaways decide at the same time
   llmContext: 8192,     // KV cache shared by all slots (a decision prompt is ~600 tokens)
-  llmTemperature: 0.8,  // sampling temperature for the action-name pick
-  voiceParallel: 2,     // slots for the talking model when a decision model picks actions
-  d1Temperature: 0.5,   // decision model: sample from its probabilities sharpened by this
-  d1Batch: 2048,        // decision model batch: a castaway's whole state must fit in it
-  drinkFrom: 15,        // thirst (0-100) at which drinking is offered
-  seawaterFrom: 60,     // thirst at which drinking seawater is offered
-  eatFrom: 15,          // hunger at which eating is offered
+  llmTemperature: 0.4,  // sampling temperature for the action-name pick (0.8 made a 0.8B model near-random)
+
+  // needs, per tick (240 a day): a castaway who never drinks lasts about 2.5 days, one who
+  // never eats about 4. Faster than this and one bad morning of picks killed them on day 2.
+  thirstRate: 0.22, thirstSleep: 0.1,   // about 50 a day awake, 10 a night asleep
+  hungerRate: 0.16, hungerSleep: 0.07,
+  thirstDamage: 0.4,    // health lost per tick at full thirst (about 225 ticks from healthy to dead)
+  hungerDamage: 0.2,
+  // Survival menu: past these, only options that deal with the need are offered (when there
+  // are any), so a small model can't wander off to gather flowers while dying of thirst.
+  urgentThirst: 65,
+  urgentHunger: 75,
+
+  // Set from the start screen (setup.js); these are the "normal" choices.
+  needScale: 1,         // thirst and hunger rise this much faster ("food and water")
+  chatBias: 0,          // added to the need score of talking, trading, gifts, alliances
+  conflictBias: 0,      // added to lying, stealing, raiding and fighting
+  speechModel: true,    // spoken lines written by the model (false: canned lines)
+  speechAlways: false,  // write lines even when the model's queue is busy
+  wreckEveryDays: 0,    // a shipwreck brings newcomers every this many dawns (0: never)
 
   // scarcity: food is meant to run short, so castaways compete for it
-  regenScale: 0.065,    // food patches regrow at this share of their natural speed (RES regen)
+  regenScale: 0.09,     // food patches regrow at this share of their natural speed (RES regen)
   materialRegenScale: 0.3, // wood, vines, herbs and flowers regrow faster than food
   fallowTicks: 120,     // a patch picked bare rests this long before it starts to regrow
 

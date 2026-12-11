@@ -1,7 +1,8 @@
 // Pixel-art canvas: terrain bitmap, resource overlay, sims, night tint, camera and minimap.
 
 import { CONFIG, D } from "./config.js";
-import { RES, BUILDINGS, TERRAIN_COLOR, T } from "./data.js";
+import { BUILDINGS } from "./data.js";
+import { paintIsland, icon, simSprite, heldTool } from "./art.js";
 
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24];
 
@@ -20,30 +21,18 @@ export class Renderer {
     this.overlayDirty = true;
     this.buildTerrain();
     this.overlay = document.createElement("canvas");
-    this.overlay.width = this.overlay.height = N;
+    this.overlay.width = this.overlay.height = N * this.S;
     this.octx = this.overlay.getContext("2d");
     this.resize();
     this.fit();
   }
 
+  // The island painted at S pixels per tile (see art.js), and a mask of the sea.
   buildTerrain() {
-    const { N, terrain, height } = this.world;
-    const c = document.createElement("canvas");
-    c.width = c.height = N;
-    const g = c.getContext("2d");
-    const img = g.createImageData(N, N);
-    for (let i = 0; i < N * N; i++) {
-      const t = terrain[i];
-      const [r, gr, b] = TERRAIN_COLOR[t];
-      // Flat colours, no per-tile noise: water only darkens smoothly with depth.
-      const jitter = t === T.DEEP || t === T.SHALLOW ? Math.round((height[i] - 0.3) * 30) : 0;
-      img.data[i * 4] = Math.max(0, Math.min(255, r + jitter));
-      img.data[i * 4 + 1] = Math.max(0, Math.min(255, gr + jitter));
-      img.data[i * 4 + 2] = Math.max(0, Math.min(255, b + jitter));
-      img.data[i * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    this.terrain = c;
+    const art = paintIsland(this.world);
+    this.terrain = art.canvas;
+    this.seaMask = art.sea;
+    this.S = art.S;
   }
 
   resize() {
@@ -111,18 +100,16 @@ export class Renderer {
     return best;
   }
 
+  // Everything on the ground that changes as the island is played: camps, patches,
+  // buildings and graves. Drawn in tile units at S pixels per tile.
   drawOverlay() {
-    const g = this.octx, w = this.world;
-    g.clearRect(0, 0, w.N, w.N);
-    for (const p of w.patches) {
-      if (p.kind === "water") continue;
-      const def = RES[p.kind];
-      const show = Math.ceil((p.amount / p.max) * p.dots.length);
-      g.fillStyle = p.poisonous ? "#c9b6ff" : def.color;
-      for (let i = 0; i < show; i++) g.fillRect(p.dots[i][0], p.dots[i][1], 1, 1);
-    }
-    // Camps: their land faintly tinted, a dashed border and a flag at the centre, in the
-    // colour of whoever holds them (the band's leader).
+    const g = this.octx, w = this.world, S = this.S, M = w.N * S;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, M, M);
+    g.imageSmoothingEnabled = false;
+    g.setTransform(S, 0, 0, S, 0, 0);
+    // Camps: their land faintly tinted with a dashed border, in the colour of whoever holds
+    // them (the band's leader). The sea is cut out of the tint afterwards.
     const colour = (h) => {
       const band = h.band != null ? this.engine.bands.find((b) => b.id === h.band) : null;
       const owner = this.engine.sims.find((s) => s.id === (band && band.leader != null ? band.leader : h.sim));
@@ -130,84 +117,135 @@ export class Renderer {
     };
     for (const c of this.engine.camps) {
       const col = colour(c);
-      g.fillStyle = col;
+      g.beginPath();
+      g.arc(c.x + 0.5, c.y + 0.5, c.r, 0, Math.PI * 2);
       g.globalAlpha = 0.16;
-      const R = Math.ceil(c.r);
-      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-        if (dx * dx + dy * dy > c.r * c.r || w.isSea(w.at(c.x + dx, c.y + dy))) continue;
-        g.fillRect(c.x + dx, c.y + dy, 1, 1);
-      }
-      g.globalAlpha = 0.9;
-      const steps = Math.max(24, Math.round(c.r * 2 * Math.PI));
-      let last = "";
-      for (let i = 0; i < steps; i++) {
-        if (i % 3 === 2) continue;
-        const a = (i / steps) * Math.PI * 2;
-        const x = Math.round(c.x + Math.cos(a) * c.r), y = Math.round(c.y + Math.sin(a) * c.r);
-        if (`${x},${y}` === last || w.isSea(w.at(x, y))) continue;
-        last = `${x},${y}`;
-        g.fillRect(x, y, 1, 1);
-      }
-      g.globalAlpha = 1;
-      g.fillStyle = "#3a2a18";
-      g.fillRect(c.x, c.y - 4, 1, 5);
       g.fillStyle = col;
-      g.fillRect(c.x + 1, c.y - 4, 2, 2);
+      g.fill();
+      g.globalAlpha = 0.9;
+      g.strokeStyle = col;
+      g.lineWidth = 0.45;
+      g.setLineDash([1.5, 1]);
+      g.stroke();
+      g.setLineDash([]);
+      g.globalAlpha = 1;
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = "destination-out";
+    g.drawImage(this.seaMask, 0, 0);
+    g.globalCompositeOperation = "source-over";
+    g.setTransform(S, 0, 0, S, 0, 0);
+    for (const c of this.engine.camps) {
+      g.fillStyle = "rgba(14, 11, 8, 0.8)"; g.fillRect(c.x + 0.3, c.y - 4.1, 0.45, 5.2);
+      g.fillStyle = "#8a6a3a"; g.fillRect(c.x + 0.4, c.y - 4, 0.25, 5);
+      g.fillStyle = colour(c);
+      g.beginPath(); g.moveTo(c.x + 0.65, c.y - 4); g.lineTo(c.x + 3, c.y - 3.25); g.lineTo(c.x + 0.65, c.y - 2.5); g.closePath(); g.fill();
+    }
+    for (const p of w.patches) {
+      if (p.kind === "water") continue;
+      const show = Math.ceil((p.amount / p.max) * p.dots.length);
+      for (let i = 0; i < show; i++) {
+        const [dx, dy] = p.dots[i];
+        g.drawImage(icon(p.kind, p.poisonous, (dx * 7 + dy * 3) % 2), dx, dy, 1, 1);
+      }
     }
     for (const b of w.buildings) this.drawBuilding(g, b, colour);
     for (const b of w.bodies) {
-      g.fillStyle = "#d8d2c4";
-      g.fillRect(Math.round(b.x) - 1, Math.round(b.y), 3, 1);
-      g.fillStyle = "#6b6458";
-      g.fillRect(Math.round(b.x), Math.round(b.y) - 2, 1, 2);
+      const bx = Math.round(b.x), by = Math.round(b.y);
+      g.fillStyle = "#5a4a38"; g.fillRect(bx - 1.25, by + 0.25, 2.5, 0.75);
+      g.fillStyle = "#d8d2c4"; g.fillRect(bx - 1, by + 0.4, 2, 0.25);
+      g.fillStyle = "#8a6a3a"; g.fillRect(bx - 0.12, by - 1.75, 0.25, 2); g.fillRect(bx - 0.62, by - 1.25, 1.25, 0.25);
     }
     this.overlayDirty = false;
   }
 
+  // Buildings in tile units, with quarter-tile detail.
   drawBuilding(g, b, colour) {
     const { x, y } = b;
-    const px = (c, dx, dy, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x + dx, y + dy, w, h); };
+    const R = (c, dx, dy, w, h) => { g.fillStyle = c; g.fillRect(x + dx, y + dy, w, h); };
+    const P = (c, pts) => {
+      g.fillStyle = c; g.beginPath();
+      pts.forEach(([a, bb], i) => (i ? g.lineTo(x + a, y + bb) : g.moveTo(x + a, y + bb)));
+      g.closePath(); g.fill();
+    };
+    const dark = "rgba(14, 11, 8, 0.8)", shadow = "rgba(0, 0, 0, 0.25)";
     if (!b.done) {
-      // A marked-out site: corner stakes, and a pile that grows with what has been brought.
-      const col = b.ruined ? "#4a4438" : "#b8ab90";
-      for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 1], [2, 1]]) px(col, dx, dy);
+      // A marked-out site: stakes with a string between them, and logs piling up as
+      // materials are brought.
+      const col = b.ruined ? "#4a4438" : "#c8b898";
+      if (!b.ruined) { g.strokeStyle = "rgba(232, 220, 190, 0.55)"; g.lineWidth = 0.12; g.strokeRect(x - 1.88, y - 1.75, 4, 3); }
+      for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 1], [2, 1]]) { R(dark, dx - 0.06, dy - 0.31, 0.37, 1.12); R(col, dx, dy - 0.25, 0.25, 1); }
       const need = Object.values(BUILDINGS[b.kind].needs).reduce((a, v) => a + v, 0);
       const got = Object.values(b.got).reduce((a, v) => a + v, 0);
-      const pile = Math.round((got / need) * 3);
-      if (pile) px("#7a5530", -1, 0, pile, 1);
+      const logs = Math.round((got / need) * 6);
+      for (let i = 0; i < logs; i++) R(i % 2 ? "#a07a48" : "#7a5530", -1.25 + (i % 3) * 0.75, 0.25 - Math.floor(i / 3) * 0.4, 0.7, 0.35);
       return;
     }
     switch (b.kind) {
-      case "shelter":
-        px("#5a3b1c", -3, -2, 7, 3); px("#8a6a3a", -2, -3, 5, 1); px("#8a6a3a", -1, -4, 3, 1); px("#1c120a", 0, -1, 1, 2);
+      case "shelter": {
+        R(shadow, -3, 0.75, 7.5, 0.6);
+        R(dark, -2.75, -2, 5.5, 3);
+        R("#6b4524", -2.5, -1.75, 5, 2.5);
+        for (let i = 1; i < 4; i++) R("#4a2e14", -2.5 + i * 1.25, -1.75, 0.12, 2.5);
+        P(dark, [[-3.6, -1.4], [0.5, -5.1], [4.6, -1.4]]);
+        P("#a07a3a", [[-3.1, -1.75], [0.5, -4.6], [4.1, -1.75]]);
+        for (const yy of [-2.5, -3.4]) { const half = ((yy + 4.6) / 2.85) * 3.6; R("#86642e", 0.5 - half, yy, half * 2, 0.15); }
+        R("#1c120a", 0, -1, 1, 1.75);
         break;
+      }
       case "store":
-        px("#7a5530", -2, -2, 4, 3); px("#a07a48", -2, -3, 4, 1); px("#3a2a18", -1, -1, 2, 1);
+        R(shadow, -2.25, 0.75, 5, 0.5);
+        R(dark, -2.25, -2.85, 4.5, 3.85);
+        R("#7a5530", -2, -2, 4, 2.75);
+        R("#5a3b1c", -2, -1.1, 4, 0.15); R("#5a3b1c", -2, -0.2, 4, 0.15);
+        R("#a07a48", -2, -2.6, 4, 0.75); R("#c09a60", -2, -2.6, 4, 0.2);
+        R("#2a1d12", -0.25, -1.85, 0.5, 0.5);
         break;
       case "rack":
-        px("#5a3b1c", -2, -2, 1, 3); px("#5a3b1c", 2, -2, 1, 3); px("#8a6a3a", -2, -3, 5, 1); px("#c0503a", -1, -2); px("#c0503a", 1, -2);
+        R(dark, -2.1, -3.1, 0.45, 4.1); R("#5a3b1c", -2, -3, 0.25, 4);
+        R(dark, 1.9, -3.1, 0.45, 4.1); R("#5a3b1c", 2, -3, 0.25, 4);
+        R(dark, -2.35, -3.35, 4.95, 0.6); R("#8a6a3a", -2.25, -3.25, 4.75, 0.4);
+        for (let i = 0; i < 4; i++) { R("#c0503a", -1.3 + i * 0.9, -2.85, 0.35, 1); R("#e8866a", -1.3 + i * 0.9, -2.85, 0.35, 0.25); }
         break;
       case "palisade": {
         const camp = this.engine.camps.find((c) => c.id === b.camp);
         const r = Math.max(4, Math.round(D(10, 4)));
-        const cx = camp ? camp.x : x, cy = camp ? camp.y : y;
-        const steps = Math.round(r * 2 * Math.PI);
+        const cx = (camp ? camp.x : x) + 0.5, cy = (camp ? camp.y : y) + 0.5;
+        const steps = Math.round((r * 2 * Math.PI) / 0.6);
         for (let i = 0; i < steps; i++) {
-          if (i % 9 === 0) continue; // gaps for gates
+          if (i % 14 < 2) continue; // gaps for gates
           const a = (i / steps) * Math.PI * 2;
-          g.fillStyle = i % 2 ? "#6b4524" : "#8a6a3a";
-          g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1);
+          const sx = cx + Math.cos(a) * r - 0.25, sy = cy + Math.sin(a) * r;
+          g.fillStyle = dark; g.fillRect(sx - 0.06, sy - 1.1, 0.62, 1.35);
+          g.fillStyle = i % 2 ? "#6b4524" : "#8a6a3a"; g.fillRect(sx, sy - 0.75, 0.5, 0.95);
+          g.fillRect(sx + 0.12, sy - 1, 0.25, 0.25);
         }
         break;
       }
       case "watchtower":
-        px("#5a3b1c", -1, -5, 1, 6); px("#5a3b1c", 1, -5, 1, 6); px("#8a6a3a", -2, -6, 5, 1); px("#8a6a3a", -1, -3, 3, 1);
+        R(shadow, -2, 0.75, 4.5, 0.5);
+        R(dark, -1.6, -5.1, 0.5, 6.1); R("#5a3b1c", -1.5, -5, 0.3, 6);
+        R(dark, 1.15, -5.1, 0.5, 6.1); R("#5a3b1c", 1.25, -5, 0.3, 6);
+        g.strokeStyle = "#4a2e14"; g.lineWidth = 0.2;
+        g.beginPath(); g.moveTo(x - 1.3, y - 0.5); g.lineTo(x + 1.3, y - 4.5); g.moveTo(x + 1.3, y - 0.5); g.lineTo(x - 1.3, y - 4.5); g.stroke();
+        R(dark, -2.35, -5.65, 4.7, 0.95); R("#8a6a3a", -2.25, -5.55, 4.5, 0.75);
+        R("#5a3b1c", -2, -6.5, 0.25, 1); R("#5a3b1c", 1.75, -6.5, 0.25, 1);
+        P(dark, [[-2.7, -6.3], [0, -8.2], [2.7, -6.3]]);
+        P("#a07a3a", [[-2.3, -6.5], [0, -7.9], [2.3, -6.5]]);
         break;
-      case "totem":
-        px("#8a6a3a", 0, -5, 1, 6); px(colour(b), -1, -5, 3, 1); px("#ffd84a", 0, -3);
+      case "totem": {
+        const col = colour(b);
+        R(shadow, -1, 0.75, 2.5, 0.4);
+        R(dark, -0.62, -6.12, 1.25, 7.12); R("#8a6a3a", -0.5, -6, 1, 7);
+        R(col, -0.75, -5.6, 1.5, 0.6); R(col, -1.6, -5.5, 0.85, 0.35); R(col, 0.75, -5.5, 0.85, 0.35);
+        R("#ffd84a", -0.32, -4.6, 0.25, 0.25); R("#ffd84a", 0.1, -4.6, 0.25, 0.25); R("#2a1d12", -0.25, -4.05, 0.5, 0.15);
+        R(col, -0.75, -3, 1.5, 0.6);
+        R("#ffd84a", -0.32, -2.1, 0.25, 0.25); R("#ffd84a", 0.1, -2.1, 0.25, 0.25);
         break;
+      }
       case "garden":
-        px("#6b4524", -3, 2, 7, 1);
+        R("#6b4524", -3, 2.15, 7, 0.2);
+        for (let i = 0; i < 5; i++) { R(dark, -3.06 + i * 1.6, 1.75, 0.4, 0.9); R("#5a3b1c", -3 + i * 1.6, 1.8, 0.28, 0.8); }
         break;
     }
   }
@@ -238,37 +276,43 @@ export class Renderer {
     const k = z * dpr;
     const ox = W / 2 - this.cam.x * k, oy = H / 2 - this.cam.y * k;
     c.setTransform(k, 0, 0, k, ox, oy);
-    c.drawImage(this.terrain, 0, 0);
-    c.drawImage(this.overlay, 0, 0);
+    const N = this.world.N;
+    c.drawImage(this.terrain, 0, 0, N, N);
+    c.drawImage(this.overlay, 0, 0, N, N);
 
-    // campfires flicker
+    // campfires: stones, logs and flames that flicker
     for (const f of this.world.fires) {
-      const fl = (time / 120 + f.x) % 3 | 0;
-      c.fillStyle = "#ff6a00"; c.fillRect(Math.round(f.x) - 1, Math.round(f.y), 3, 1);
-      c.fillStyle = fl ? "#ffd000" : "#ff9a00"; c.fillRect(Math.round(f.x), Math.round(f.y) - 1 - (fl === 2 ? 1 : 0), 1, 1);
+      const fx = Math.round(f.x), fy = Math.round(f.y), t = time / 90;
+      c.fillStyle = "#8f8a80"; c.fillRect(fx - 1.5, fy + 0.4, 0.5, 0.4); c.fillRect(fx + 1, fy + 0.4, 0.5, 0.4);
+      c.fillStyle = "#3a2a18"; c.fillRect(fx - 1.12, fy + 0.25, 2.25, 0.5);
+      c.fillStyle = "#6b4524"; c.fillRect(fx - 1, fy + 0.25, 2, 0.25);
+      for (let i = 0; i < 5; i++) {
+        const h = 0.5 + 0.9 * Math.abs(Math.sin(t * 1.3 + i * 1.7 + fx));
+        c.fillStyle = i % 2 ? "#ff9a00" : "#ff6a00";
+        c.fillRect(fx - 0.94 + i * 0.375, fy + 0.25 - h, 0.375, h);
+      }
+      const hy = 0.5 + 0.4 * Math.abs(Math.sin(t * 2 + fy));
+      c.fillStyle = "#ffd84a"; c.fillRect(fx - 0.25, fy + 0.25 - hy, 0.5, hy);
     }
 
-    // sims, 2 px wide × 4 px tall: head, two body rows, legs
+    // castaways: a 10×16 sprite over 2.5×4 tiles (art.js), with a shadow at the feet
     for (const s of e.sims) {
       if (!s.alive) continue;
-      const x = Math.round(s.px + (s.x - s.px) * a), y = Math.round(s.py + (s.y - s.py) * a);
+      const x = Math.round((s.px + (s.x - s.px) * a) * 4) / 4, y = Math.round((s.py + (s.y - s.py) * a) * 4) / 4;
       const st = s.turn && s.turn.cur ? s.turn.cur.st.type : null;
+      c.fillStyle = "rgba(0, 0, 0, 0.28)";
+      c.beginPath(); c.ellipse(x, y + 0.9, st === "sleep" ? 2 : 1.1, 0.4, 0, 0, Math.PI * 2); c.fill();
       if (st === "sleep") {
-        c.fillStyle = "rgba(10, 8, 6, 0.3)"; c.fillRect(x - 3, y - 1, 6, 3);
-        c.fillStyle = s.colors.head; c.fillRect(x - 2, y, 1, 1);
-        c.fillStyle = s.colors.body; c.fillRect(x - 1, y, 2, 1);
-        c.fillStyle = s.colors.legs; c.fillRect(x + 1, y, 1, 1);
+        c.save();
+        c.translate(x, y + 0.4);
+        c.rotate(-Math.PI / 2);
+        c.drawImage(simSprite(s, "stand", null), -1.25, -2, 2.5, 4);
+        c.restore();
         continue;
       }
-      // a dark outline so castaways stand out from the ground
-      c.fillStyle = "rgba(10, 8, 6, 0.3)"; c.fillRect(x - 2, y - 4, 4, 6);
-      c.fillStyle = s.colors.head; c.fillRect(x - 1, y - 3, 2, 1);
-      c.fillStyle = s.colors.body; c.fillRect(x - 1, y - 2, 2, 2);
-      c.fillStyle = s.colors.legs;
       const walking = st === "move" || st === "explore";
-      const phase = walking ? ((time / 160) | 0) % 2 : 2;
-      if (phase === 2) c.fillRect(x - 1, y, 2, 1);
-      else c.fillRect(x - 1 + phase, y, 1, 1);
+      const frame = walking ? (((time / 160) | 0) % 2 ? "walk1" : "walk2") : "stand";
+      c.drawImage(simSprite(s, frame, heldTool(s)), x - 1.25, y - 3, 2.5, 4);
     }
 
     // night

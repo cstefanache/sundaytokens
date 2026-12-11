@@ -5,6 +5,7 @@ import { CONFIG, D } from "./config.js";
 import { FOOD, TOOLS, RES, itemName } from "./data.js";
 import { dirName } from "./world.js";
 import { addLog } from "./sim.js";
+import { addFact } from "./facts.js";
 import { patchLabel } from "./actions.js";
 import { holds, allied, intruding, campLabel, pactBetween, breakPact, campsJoinBand, campsBandGone, behindPalisade, holderName, shelterFor, friendlyTo } from "./camps.js";
 
@@ -149,6 +150,7 @@ export function poached(engine, sim, h, what, item, n) {
     o.flags.sawPoach[sim.id] = t;
     if (t - last < 40) continue;
     addLog(o, t, `saw ${sim.name} take ${item} from our ${what}`, 0.8);
+    addFact(engine, o, "grudge", { who: sim.id, why: `took ${item} from our ${what}` }, 0.3);
     if (o.turn && o.turn.cur && !["attack", "driveoff", "steal"].includes(o.turn.cur.st.type)) engine.interrupt(o, `${sim.name} is taking from our ${what}`);
   }
   if (watchers.length && t - (h.lastPoachEvent ?? -1e9) > 60) {
@@ -176,6 +178,7 @@ export function driveOff(engine, sim, o, camp) {
     feel(o, sim, -15, -10); feel(sim, o, -5);
     addLog(sim, t, `drove ${o.name} out of ${campLabel(engine, camp, sim)}`, 0.8);
     addLog(o, t, `${sim.name} drove me out of ${where}`, 0.9);
+    addFact(engine, o, "grudge", { who: sim.id, why: `drove me out of their camp` }, 0.35);
     engine.emit("claim", `${sim.name} drove ${o.name} out of ${campLabel(engine, camp)}`, sim);
     if (o.turn) engine.interrupt(o, `${sim.name} drove me out of ${where}`);
     return { left: true };
@@ -201,7 +204,7 @@ export function homeFor(engine, sim) {
 const VALUE = { flint: 6, spear: 8, basket: 6, axe: 6, knife: 4, net: 6, waterskin: 5, club: 4, vegetables: 2, water: 1, fish: 3, eggs: 3, coconuts: 3, shellfish: 2, berries: 2, mushrooms: 2, roots: 1, herbs: 3, flowers: 1, wood: 1, fibre: 1, stone: 1, toadstools: 0 };
 export const itemValue = (k) => VALUE[k] ?? 1;
 
-function giftItem(inv) {
+export function giftItem(inv) {
   if (inv.flowers) return "flowers";
   const food = Object.keys(inv).filter((k) => inv[k] > 0 && FOOD[k] && k !== "toadstools");
   if (food.length) return food.sort((a, b) => itemValue(b) - itemValue(a))[0];
@@ -210,7 +213,7 @@ function giftItem(inv) {
 }
 
 // I give what I have most of, for something they have that I want.
-function tradeDeal(sim, other, needs) {
+export function tradeDeal(sim, other, needs) {
   const mine = Object.entries(sim.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k) && k !== "water").sort((a, b) => b[1] - a[1]);
   if (!mine.length) return null;
   const theirs = Object.entries(other.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k) && k !== "water" && !sim.inv[k]);
@@ -392,6 +395,8 @@ export function fight(engine, attacker, defender, bonus = 0) {
   feel(attacker, defender, -15);
   addLog(attacker, t, `attacked ${defender.name} and ${win === attacker ? "won" : "lost"}`, 0.95);
   addLog(defender, t, `${attacker.name} attacked me; I ${win === defender ? "fought them off" : "was beaten"}`, 1);
+  addFact(engine, defender, "grudge", { who: attacker.id, why: "attacked me" }, 0.8);
+  if (win === defender) addFact(engine, attacker, "grudge", { who: defender.id, why: "beat me in a fight" }, 0.2);
   if (sameBand(attacker, defender)) leaveBand(engine, defender, `${attacker.name} attacked me`);
   else if (pactBetween(engine, attacker.band, defender.band)) breakPact(engine, attacker, defender, `${attacker.name} attacked ${defender.name}`);
 
@@ -411,6 +416,7 @@ export function fight(engine, attacker, defender, bonus = 0) {
     feel(w, attacker, sameBand(w, attacker) ? -5 : -20, -15);
     feel(w, defender, 5);
     addLog(w, t, `saw ${attacker.name} attack ${defender.name}`, 0.8);
+    if (rel(w, defender).aff > 20 || sameBand(w, defender)) addFact(engine, w, "grudge", { who: attacker.id, why: `attacked ${defender.name}` }, 0.35);
   }
   engine.emit("fight", `${attacker.name} attacked ${defender.name}${win === attacker ? (loot ? ` and took ${loot}` : " and won") : `, who fought back and won`}`, attacker);
   if (lose.needs.health <= 0) engine.kill(lose, `wounds from ${win.name}`, win);
@@ -432,11 +438,15 @@ export function steal(engine, thief, victim, item) {
   if (caught) {
     feel(victim, thief, -45, -50);
     addLog(victim, t, `caught ${thief.name} stealing my ${item}`, 0.95);
+    addFact(engine, victim, "grudge", { who: thief.id, why: `stole my ${item}` }, 0.7);
     engine.emit("theft", `${victim.name} caught ${thief.name} stealing ${item}`, thief);
     if (pactBetween(engine, thief.band, victim.band)) breakPact(engine, thief, victim, `${thief.name} stole from ${victim.name}`);
     if (asleep) engine.interrupt(victim, `woke up: ${thief.name} was stealing from me`);
   } else {
     victim.flags.missing = { item, tick: t };
+    // A sharp victim may still guess who it was.
+    const guess = !asleep && rng.chance(0.2 + victim.traits.wits * 0.05) ? thief.id : null;
+    addFact(engine, victim, "loss", { who: guess, what: item, why: "" }, 0.6);
     addLog(victim, t, `some of my ${item} went missing`, 0.6);
   }
   return { ok: true, caught, n };

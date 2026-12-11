@@ -1,19 +1,20 @@
 // The simulation: ticks, needs, perception, turns, plan execution and the adaptive clock.
 //
-// A turn: the sim gets a budget, then asks the decider for one action at a time (planning
-// ahead on a projected copy of itself) while it already carries out the steps picked so far.
-// If the plan runs dry while the decider is still thinking, the sim waits; if any sim waits
-// longer than CONFIG.maxWaitTicks, the world clock stalls until it gets its answer.
+// A turn: the sim gets a budget, which its current intent turns into steps (intent.js). When
+// it needs a new intent it asks the decider to choose one; while the decider is thinking the
+// sim waits, and if any sim waits longer than CONFIG.maxWaitTicks the world clock stalls
+// until it gets its answer.
 
 import { CONFIG, D } from "./config.js";
-import { RES, FOOD, RECIPES, BUILDINGS, TOOL_BONUS, itemName, T } from "./data.js";
+import { RES, FOOD, RECIPES, BUILDINGS, itemName, T } from "./data.js";
 import { createSim, computeBudget, remember, addLog, capacity, carried } from "./sim.js";
-import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabel, toolBonus } from "./actions.js";
-import { buildPrompt, buildReplyPrompt } from "./prompt.js";
+import { newPlanCtx, exploredIndex, patchLabel, toolBonus } from "./actions.js";
 import { alongPath, dijkstra, pathTo } from "./path.js";
-import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue, ownsClaim, claimOwners, claimWho, poached, driveOff, contested } from "./social.js";
-import { holds, allied, intruding, campAt, campLabel, canFoundCamp, foundCamp, lapseCamps, refreshLand, holderName, startSite, work, missing, missingWords, storeOf, depositable, makePact, pactBetween, holders } from "./camps.js";
+import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, itemValue, ownsClaim, poached, driveOff, contested } from "./social.js";
+import { holds, allied, intruding, campAt, campLabel, canFoundCamp, foundCamp, lapseCamps, holderName, startSite, work, missing, missingWords, depositable, makePact, pactBetween, holders } from "./camps.js";
 import { speak, consolidate, whisper, ask, chronicle } from "./mind.js";
+import { addFact, findFact, weaken, dropFact } from "./facts.js";
+import { mindOf, candidates, buildIntentPrompt, planIntent, KINDS, INTENT_SYSTEM, REPLY_SYSTEM, replyReasons, buildReplyIntentPrompt, makeIntent } from "./intent.js";
 import { nearFresh, nearSea, isPassable } from "./world.js";
 import { makeRng } from "./rng.js";
 
@@ -109,7 +110,7 @@ export class Engine {
     }
     // Survivors of the same wreck start out on good terms.
     const crew = this.sims.slice(-n);
-    for (const a of crew) for (const b of crew) if (a !== b) { feel(a, b, 15, 10); rel(a, b).met = this.tick; }
+    for (const a of crew) for (const b of crew) if (a !== b) { feel(a, b, 15, 10); rel(a, b).met = this.tick; addFact(this, a, "bond", { who: b.id, why: "washed ashore together" }, 0.3); }
     this.emit("castaway", `Shipwreck! ${names.join(", ")} washed ashore together`, this.sims[this.sims.length - 1]);
   }
 
@@ -151,7 +152,12 @@ export class Engine {
     this.tick++;
     if (this.tick % 30 === 0) this.pruneHistory();
     // Dawn: the day that just ended gets its chapter.
-    if (this.tick % CONFIG.dayTicks === 0) chronicle(this, this.dayAt(this.tick) - 1);
+    if (this.tick % CONFIG.dayTicks === 0) {
+      chronicle(this, this.dayAt(this.tick) - 1);
+      // Newcomers, if the island was set up with them.
+      const every = CONFIG.wreckEveryDays;
+      if (every && (this.dayAt(this.tick) - 1) % every === 0) this.shipwreck();
+    }
     this.tickStamps.push(performance.now());
     const w = this.world;
     // Regrowth is slow, and a patch picked bare rests before it starts again.
@@ -183,21 +189,21 @@ export class Engine {
     const night = this.night;
     const before = { thirst: n.thirst, hunger: n.hunger };
 
-    n.thirst += sleeping ? 0.15 : 0.32;
-    n.hunger += sleeping ? 0.1 : 0.22;
+    n.thirst += (sleeping ? CONFIG.thirstSleep : CONFIG.thirstRate) * CONFIG.needScale;
+    n.hunger += (sleeping ? CONFIG.hungerSleep : CONFIG.hungerRate) * CONFIG.needScale;
     n.energy += sleeping ? (cur.st.atHome ? 0.9 : 0.6) : -(0.12 + (moving ? 0.12 : 0));
     const fire = this.world.fires.some((f) => Math.hypot(f.x - sim.x, f.y - sim.y) < D(12));
     if (fire) n.warmth += 1;
     else if (sleeping && cur.st.atHome) n.warmth += 0.3;
-    if (sim.speech && this.tick - sim.speech.tick > 16) sim.speech = null;
     else n.warmth += night ? -0.35 : 0.4;
+    if (sim.speech && this.tick - sim.speech.tick > 16) sim.speech = null;
     const company = this.sims.some((o) => o !== sim && o.alive && Math.hypot(o.x - sim.x, o.y - sim.y) < D(15));
     n.social += company ? 0.2 : -0.05;
     n.purpose -= sim.goal.social ? 0.02 : 0.06;
 
     let dmg = 0, cause = null;
-    if (n.thirst >= 100) { dmg += 0.6; cause = "thirst"; }
-    if (n.hunger >= 100) { dmg += 0.3; cause = cause || "hunger"; }
+    if (n.thirst >= 100) { dmg += CONFIG.thirstDamage; cause = "thirst"; }
+    if (n.hunger >= 100) { dmg += CONFIG.hungerDamage; cause = cause || "hunger"; }
     if (n.warmth <= 0) { dmg += 0.3; cause = cause || "cold"; }
     if (n.energy <= 0) { dmg += 0.2; cause = cause || "exhaustion"; }
     if (dmg) { n.health -= dmg; sim.lastHarm = cause; }
@@ -226,6 +232,17 @@ export class Engine {
       const reach = (p.kind === "water" ? 2 * R : R) + p.r;
       if (Math.abs(p.x - sim.x) > reach || Math.abs(p.y - sim.y) > reach) continue;
       if (Math.hypot(p.x - sim.x, p.y - sim.y) <= reach) remember(sim, p, this.tick, this);
+    }
+    // Where I last saw everyone, and a stranger coming into view.
+    if (!sim.seenAt) sim.seenAt = {};
+    for (const o of this.sims) {
+      if (o === sim || !o.alive || Math.abs(o.x - sim.x) > R || Math.abs(o.y - sim.y) > R || Math.hypot(o.x - sim.x, o.y - sim.y) > R) continue;
+      const first = !sim.seenAt[o.id];
+      sim.seenAt[o.id] = { x: o.x, y: o.y, tick: this.tick };
+      if (first && !sim.rel.has(o.id) && this.tick - sim.arrived > 2) {
+        const m = mindOf(sim);
+        m.trigger = m.trigger || `I saw ${o.name}, someone I've never met`;
+      }
     }
     const camp = campAt(this, sim.x, sim.y);
     if (camp && holds(sim, camp)) camp.seen = this.tick;
@@ -287,7 +304,10 @@ export class Engine {
       const close = Math.hypot(o.x - sim.x, o.y - sim.y) <= CONFIG.viewRadius;
       const fond = sim.rel.has(o.id) && rel(o, sim).aff > 20;
       if (close) addLog(o, this.tick, killer ? `saw ${killer.name} kill ${sim.name}` : `saw ${sim.name} die of ${cause}`, 1);
-      if (killer && (close || fond)) feel(o, killer, fond ? -70 : -40, -40);
+      if (killer && (close || fond)) {
+        feel(o, killer, fond ? -70 : -40, -40);
+        addFact(this, o, "grudge", { who: killer.id, why: `killed ${sim.name}` }, fond ? 0.9 : 0.5);
+      }
     }
   }
 
@@ -296,6 +316,7 @@ export class Engine {
     if (!liar) return;
     feel(sim, liar, -35, -45);
     addLog(sim, this.tick, `the ${patch.label} was picked clean: ${liar.name} lied to me`, 0.95);
+    addFact(this, sim, "grudge", { who: liar.id, why: `lied to me about the ${patch.label}` }, 0.7);
     this.emit("lie", `${sim.name} found out ${liar.name} lied about the ${patch.label}`, sim);
   }
 
@@ -357,7 +378,7 @@ export class Engine {
     sim.turn.ctx = newPlanCtx(sim, this);
     sim.waitingSince = this.tick;
     sim.status = "thinking";
-    this.plan(sim);
+    this.intentTurn(sim);
   }
 
   // The next turn comes after a pause of the castaway's own length (an interrupted plan
@@ -365,92 +386,26 @@ export class Engine {
   endTurn(sim) {
     sim.turn = null;
     sim.nextTurnAt = this.tick + Math.max(1, CONFIG.turnGap + sim.pace);
+    // An intent finished early: the next choice comes at once.
+    if (sim.mind && sim.mind.redecide) { sim.mind.redecide = false; sim.nextTurnAt = this.tick + 1; }
     sim.status = "idle";
   }
 
-  interrupt(sim, reason) {
+  // `mode`: "soft" when a step of the plan itself failed (the intent stays, one more
+  // failure counted), "quiet" to end the plan without anything to rethink. Any other
+  // interrupt is a trigger for the intent mind to choose again.
+  interrupt(sim, reason, mode = null) {
+    if (sim.alive) {
+      const m = mindOf(sim);
+      if (mode === "soft") { if (m.intent && !m.intent.over) m.intent.fails = (m.intent.fails || 0) + 1; }
+      else if (mode !== "quiet") m.trigger = reason;
+    }
     if (!sim.turn) return;
     addLog(sim, this.tick, `plan interrupted: ${reason}`, 0.5);
     sim.lastInterrupt = { tick: this.tick, reason };
     sim.turn = null;
     sim.waitingSince = null;
     sim.nextTurnAt = this.tick + 1;
-  }
-
-  plan(sim) {
-    const tr = sim.turn;
-    if (!tr || !tr.planning) return;
-    const ctx = tr.ctx;
-    if (ctx.left <= 0) { tr.planning = false; return; }
-    const menu = buildMenu(sim, this, ctx);
-    if (CONFIG.twoStep && this.decider.twoStep) for (const o of menu) o.next = followUps(sim, this, ctx, o);
-    const prompt = buildPrompt(sim, this, ctx, menu);
-    tr.pending = true;
-    const id = tr.id;
-    const asked = this.tick;
-    this.decider.decide({ simId: sim.id, what: `turn ${tr.no}, step ${ctx.steps.length + 1} · ${ctx.left}/${ctx.budget} pts`, prompt, options: menu.map((o) => ({ name: o.name, label: o.label, cost: o.cost, score: o.score, then: o.next ? o.next.map((n) => n.name) : null })) })
-      .then((res) => {
-        if (!sim.alive || !sim.turn || sim.turn.id !== id) return;
-        this.onDecision(sim, menu, prompt, res, asked);
-      });
-  }
-
-  onDecision(sim, menu, prompt, res, asked) {
-    const tr = sim.turn;
-    const ctx = tr.ctx;
-    tr.pending = false;
-    let o = menu.find((m) => m.name === res.name);
-    const invalid = !o;
-    if (!o) o = menu[menu.length - 1];
-    sim.decisions.push({
-      tick: this.tick,
-      asked,
-      turn: tr.no,
-      step: ctx.steps.length + 1,
-      budget: ctx.budget,
-      left: ctx.left,
-      menu: menu.map((m) => ({ name: m.name, label: m.label, cost: m.cost })),
-      cut: menu.cut,
-      probs: res.probs || {},
-      name: o.name,
-      then: null,
-      raw: res.raw || null,
-      invalid,
-      ms: res.ms, waitMs: res.waitMs,
-      decider: this.decider.name,
-      prompt,
-    });
-    if (sim.decisions.length > CONFIG.historyCap) sim.decisions.shift();
-
-    const o2 = res.then && o.next ? o.next.find((n) => n.name === res.then) : null;
-    const say = (x) => (x.type === "explore" ? x.name.replace(/-/g, " ") : shortLabel(x.label));
-    if (!invalid) this.modelCaption(sim, say(o) + (o2 && o2.type !== "end" ? ` → ${say(o2)}` : ""));
-    if (o.type === "end") {
-      if (ctx.left > 0) tr.steps.push({ type: "wait", label: "wait and rest", cost: ctx.left });
-      applyOption(o, ctx);
-      tr.planning = false;
-      return;
-    }
-    applyOption(o, ctx);
-    tr.steps.push(o.step);
-    // The step chosen to follow it, in the same answer.
-    if (o2 && ctx.left > 0) {
-      const d = sim.decisions[sim.decisions.length - 1];
-      d.then = o2.name;
-      d.thenMenu = o.next.map((n) => ({ name: n.name, label: n.label, cost: n.cost }));
-      d.thenProbs = res.thenProbs || {};
-      if (o2.type === "end") {
-        if (ctx.left > 0) tr.steps.push({ type: "wait", label: "wait and rest", cost: ctx.left });
-        applyOption(o2, ctx);
-        tr.planning = false;
-        return;
-      }
-      applyOption(o2, ctx);
-      tr.steps.push(o2.step);
-      if (o2.type === "sleep") { tr.planning = false; return; }
-    }
-    if (o.type === "sleep" || ctx.left <= 0) tr.planning = false;
-    else this.plan(sim);
   }
 
   // --- captions over a castaway's head --------------------------------------------------
@@ -469,7 +424,7 @@ export class Engine {
   // --- executing steps ---------------------------------------------------------------
   beginStep(sim, st) {
     const w = this.world;
-    const fail = (why) => { this.interrupt(sim, why); return false; };
+    const fail = (why) => { this.interrupt(sim, why, "soft"); return false; };
     switch (st.type) {
       case "move": case "explore":
         sim.status = st.type === "move" ? "walking" : "exploring";
@@ -515,7 +470,8 @@ export class Engine {
         sim.status = `walking to ${o.name}`;
         return true;
       }
-      case "talk": case "lie": case "gift": case "trade": case "ally": case "pact": case "help": case "steal": case "attack": case "driveoff": {
+      case "talk": case "lie": case "gift": case "trade": case "ally": case "pact": case "help": case "steal": case "attack": case "driveoff":
+      case "askfor": case "demand": case "helpme": {
         const o = this.simById(st.target);
         if (!o || !o.alive) return fail("they were gone");
         if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 4) return fail(`${o.name} had walked off`);
@@ -524,9 +480,9 @@ export class Engine {
         if (st.type === "driveoff" && !intruding(this, sim, o)) return fail(`${o.name} had already left`);
         if ((st.type === "gift") && !sim.inv[st.item]) return fail(`I had no ${st.item} left to give`);
         if (st.type === "trade" && (sim.inv[st.deal.give] || 0) < st.deal.giveN) return fail("I no longer had what I offered");
-        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", pact: "proposing a pact", help: "helping", steal: "sneaking", attack: "fighting", driveoff: "driving off" };
+        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", pact: "proposing a pact", help: "helping", steal: "sneaking", attack: "fighting", driveoff: "driving off", askfor: "asking", demand: "arguing", helpme: "asking for help" };
         sim.status = `${verbs[st.type]} with ${o.name}`.replace("sneaking with", "sneaking up on").replace("fighting with", "fighting");
-        if (st.type === "trade" || st.type === "ally" || st.type === "pact") st.offer = this.makeOffer(sim, o, st);
+        if (["trade", "ally", "pact", "askfor", "demand", "helpme"].includes(st.type)) st.offer = this.makeOffer(sim, o, st);
         const place = st.place != null ? w.patches[st.place].label : st.patch != null ? w.patches[st.patch].label : null;
         const acts = {
           talk: place ? `telling ${o.name} about the ${place}` : `chatting with ${o.name}`,
@@ -538,6 +494,9 @@ export class Engine {
           help: `helping ${o.name} with their work`,
           attack: `attacking ${o.name}`,
           driveoff: `telling ${o.name} to get out of ${sim.band != null ? "our" : "my"} camp`,
+          askfor: `asking ${o.name} for some ${st.item}`,
+          demand: `telling ${o.name} to give back my ${st.item}`,
+          helpme: `asking ${o.name} to help build`,
         };
         if (acts[st.type]) speak(this, sim, o, st.type, acts[st.type], { place: st.type === "driveoff" ? "camp" : place, item: st.item || (st.deal && st.deal.give) });
         return true;
@@ -612,6 +571,7 @@ export class Engine {
         break;
       }
       case "talk": case "lie": case "gift": case "help": case "steal": case "attack": case "trade": case "ally": case "pact": case "driveoff":
+      case "askfor": case "demand": case "helpme":
         this.finishSocial(sim, st);
         break;
       case "sip":
@@ -697,6 +657,7 @@ export class Engine {
         n.health -= 8;
         sim.lastHarm = "drinking seawater";
         addLog(sim, t, "drank seawater and felt sick", 0.7);
+        addFact(this, sim, "belief", { what: "seawater", why: "seawater makes me sick" }, 0.9);
         if (!sim.flags.seawater) { sim.flags.seawater = true; this.emit("mishap", `${sim.name} drank seawater`, sim); }
         break;
       case "forage": case "gather": {
@@ -775,7 +736,7 @@ export class Engine {
     const o = this.simById(st.target);
     const t = this.tick, w = this.world;
     if (!o || !o.alive) return;
-    if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 6 && !["trade", "ally", "pact"].includes(st.type)) {
+    if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 6 && !["trade", "ally", "pact", "askfor", "demand", "helpme"].includes(st.type)) {
       addLog(sim, t, `${o.name} walked off before I could finish`, 0.2);
       return;
     }
@@ -794,6 +755,7 @@ export class Engine {
           if (m && !o.places.has(st.place)) {
             o.places.set(st.place, { id: st.place, seen: m.seen, amount: m.amount, toldBy: sim.id });
             addLog(o, t, `${sim.name} told me about a ${w.patches[st.place].label}`, 0.5);
+            addFact(this, o, "debt", { who: sim.id, why: `told me about the ${w.patches[st.place].label}` }, 0.2);
           }
           addLog(sim, t, `told ${o.name} about the ${w.patches[st.place].label}`, 0.3);
         } else addLog(sim, t, `talked with ${o.name}`, first ? 0.5 : 0.2);
@@ -802,6 +764,7 @@ export class Engine {
           this.emit("social", `${sim.name} and ${o.name} met`, sim);
         }
         if (sim.goal.id === "leader" || sim.goal.id === "trader") sim.needs.purpose = Math.min(100, sim.needs.purpose + 4);
+        if (rel(sim, o).aff >= 25) { addFact(this, sim, "bond", { who: o.id, why: "talk often" }, 0.1); addFact(this, o, "bond", { who: sim.id, why: "talk often" }, 0.1); }
         break;
       }
       case "lie": {
@@ -817,6 +780,7 @@ export class Engine {
         if (!sim.inv[st.item]) break;
         sim.inv[st.item]--; if (!sim.inv[st.item]) delete sim.inv[st.item];
         o.inv[st.item] = (o.inv[st.item] || 0) + 1;
+        rel(sim, o).lastGift = t;
         const warmth = (st.item === "flowers" ? 20 : 10) + (o.needs.hunger > 60 && FOOD[st.item] ? 10 : 0);
         feel(o, sim, warmth, 8); feel(sim, o, 4);
         o.needs.social = Math.min(100, o.needs.social + 10);
@@ -824,6 +788,11 @@ export class Engine {
         if (["protector", "leader", "healer"].includes(sim.goal.id)) sim.needs.purpose = Math.min(100, sim.needs.purpose + 8);
         addLog(sim, t, `gave ${o.name} ${st.item}`, 0.5);
         addLog(o, t, `${sim.name} gave me ${st.item}`, 0.6);
+        addFact(this, o, "debt", { who: sim.id, why: `gave me ${st.item}` }, st.item === "flowers" ? 0.3 : FOOD[st.item] && o.needs.hunger > 60 ? 0.6 : 0.4);
+        // A gift pays back what I owed them, and keeps a promise of that item.
+        weaken(sim, "debt", o.id, 0.6);
+        const promised = findFact(sim, "promise", o.id, st.item);
+        if (promised) { dropFact(sim, promised); addLog(sim, t, `kept my promise to ${o.name}`, 0.6); addFact(this, o, "bond", { who: sim.id, why: "kept their word to me" }, 0.25); }
         break;
       }
       case "help": {
@@ -834,10 +803,14 @@ export class Engine {
           if (b && !b.done && Object.keys(missing(b)).length === 0) b.work += 2;
         }
         feel(o, sim, 12, 8); feel(sim, o, 4);
+        rel(sim, o).lastHelp = t;
         sim.needs.social = Math.min(100, sim.needs.social + 10);
         if (sim.goal.id === "protector") sim.needs.purpose = Math.min(100, sim.needs.purpose + 10);
         addLog(sim, t, `helped ${o.name}`, 0.4);
         addLog(o, t, `${sim.name} helped me`, 0.6);
+        addFact(this, o, "debt", { who: sim.id, why: "helped me" }, 0.35);
+        addFact(this, o, "bond", { who: sim.id, why: "worked side by side" }, 0.12);
+        weaken(sim, "debt", o.id, 0.4);
         break;
       }
       case "steal": {
@@ -846,14 +819,18 @@ export class Engine {
         break;
       }
       case "attack":
+        rel(sim, o).lastAttack = t;
         fight(this, sim, o);
+        // Getting it out of my system: the grudge cools.
+        weaken(sim, "grudge", o.id, 0.4);
         break;
       case "driveoff": {
+        rel(sim, o).lastAttack = t;
         const camp = intruding(this, sim, o);
         if (camp) driveOff(this, sim, o, camp);
         break;
       }
-      case "trade": case "ally": case "pact":
+      case "trade": case "ally": case "pact": case "askfor": case "demand": case "helpme":
         if (st.offer && st.offer.pending) {
           st.offer.pending = false;
           st.offer.expired = true;
@@ -865,8 +842,10 @@ export class Engine {
 
   // An offer (trade or alliance) asks the other sim for an answer from a small menu.
   makeOffer(from, to, st) {
-    const offer = { id: this.nextOfferId++, kind: st.type, from: from.id, to: to.id, deal: st.deal || null, tick: this.tick, pending: true };
-    rel(from, to).lastOffer = this.tick;
+    const offer = { id: this.nextOfferId++, kind: st.type, from: from.id, to: to.id, deal: st.deal || null, item: st.item || null, building: st.building ?? null, tick: this.tick, pending: true };
+    const request = ["askfor", "demand", "helpme"].includes(st.type);
+    if (request) rel(from, to).lastAsk = this.tick;
+    else rel(from, to).lastOffer = this.tick;
     const nm = from.name.toLowerCase();
     const r = rel(to, from);
     const menu = [];
@@ -884,6 +863,23 @@ export class Engine {
       const lead = b.leader === to.id;
       o("accept", `agree to the pact with ${a.name}`, 0.2 + r.aff / 50 + (r.trust - 50) / 100 + contested(this, to) * 0.6 + (lead ? 0.2 : 0) + to.traits.sociability * 0.03);
       o("refuse", "say no", 0.45 - r.aff / 100 + (to.goal.id === "hoarder" ? 0.3 : 0));
+    } else if (st.type === "askfor") {
+      const item = st.item, tr = to.traits;
+      text = `${from.name} asks me for some ${item}.`;
+      if ((to.inv[item] || 0) > 0) o("give", `give ${from.name} 1 ${item}`, 0.1 + r.aff / 60 + tr.generosity * 0.06 - (FOOD[item] && to.needs.hunger > 60 ? 0.6 : 0));
+      else if ([...to.places.values()].some((m) => this.world.patches[m.id].item === item && m.amount > 0)) o("promise", `promise to bring ${from.name} ${item} later`, 0.15 + r.aff / 80 + tr.generosity * 0.03);
+      o("refuse", "say no", 0.45 - r.aff / 100 + (10 - tr.generosity) * 0.03);
+    } else if (st.type === "demand") {
+      const item = st.item, has = (to.inv[item] || 0) > 0;
+      text = `${from.name} says I took their ${item} and wants it back.`;
+      if (has) o("giveback", `give the ${item} back`, 0.15 + (10 - to.traits.courage) * 0.05 + (from.traits.strength > to.traits.strength ? 0.3 : 0) + r.aff / 100);
+      o("deny", has ? "keep it and say I never took it" : "say I never took it", 0.35 + (has ? (10 - to.traits.generosity) * 0.03 : 0.5));
+    } else if (st.type === "helpme") {
+      const b = this.world.buildings.find((x) => x.id === st.building);
+      const what = b ? BUILDINGS[b.kind].label : "building";
+      text = `${from.name} asks me to come and help build the ${what}.`;
+      o("accept", `go and help with the ${what}`, 0.3 + r.aff / 60 + to.traits.generosity * 0.03 + (sameBand(from, to) ? 0.3 : 0));
+      o("refuse", "say I can't right now", 0.4 - r.aff / 100);
     } else {
       const band = bandOf(this, from);
       text = band ? `${from.name} asks me to join ${band.name}.` : `${from.name} proposes an alliance with me.`;
@@ -896,10 +892,12 @@ export class Engine {
       const j = Math.floor(Math.random() * (i + 1));
       [menu[i], menu[j]] = [menu[j], menu[i]];
     }
-    const ctx = { ...newPlanCtx(to, this), reply: true };
-    const prompt = buildReplyPrompt(to, this, ctx, text, menu);
+    // Each answer gets a reason from the one asked: debts, bonds, grudges.
+    replyReasons(this, to, from, menu, st.type);
+    const prompt = buildReplyIntentPrompt(to, this, text, menu);
     const asked = this.tick;
-    this.decider.decide({ simId: to.id, what: `answering ${from.name}'s offer`, prompt, options: menu.map((m) => ({ name: m.name, label: m.label, cost: 0, score: m.score })) }, true)
+    this.decider.decide({ simId: to.id, what: `answering ${from.name}'s offer`, prompt, system: REPLY_SYSTEM,
+      options: menu.map((m) => ({ name: m.name, label: m.why ? `${m.label}. ${m.why}` : m.label, cost: 0, score: m.score })) }, true)
       .then((res) => this.onReply(offer, from, to, menu, prompt, text, res, asked));
     return offer;
   }
@@ -907,12 +905,12 @@ export class Engine {
   onReply(offer, from, to, menu, prompt, text, res, asked) {
     let pick = menu.find((m) => m.name === res.name);
     const invalid = !pick;
-    if (!pick) pick = menu.find((m) => m.name === "refuse");
+    if (!pick) pick = menu.find((m) => m.name === "refuse" || m.name === "deny");
     to.decisions.push({
       tick: this.tick, asked, turn: to.turnNo, step: "reply", budget: 0, left: 0,
-      menu: menu.map((m) => ({ name: m.name, label: m.label, cost: 0 })), cut: [],
+      menu: menu.map((m) => ({ name: m.name, label: m.label, why: m.why || null, cost: 0 })), cut: [],
       probs: res.probs || {}, name: pick.name, raw: res.raw || null, invalid, ms: res.ms, waitMs: res.waitMs,
-      decider: this.decider.name, prompt, reply: text,
+      decider: this.decider.name, prompt, reply: text, sys: "reply",
     });
     if (to.decisions.length > CONFIG.historyCap) to.decisions.shift();
     if (!invalid) this.modelCaption(to, shortLabel(pick.label));
@@ -920,6 +918,7 @@ export class Engine {
     offer.pending = false;
     offer.answer = pick.name;
     const t = this.tick;
+    if (["askfor", "demand", "helpme"].includes(offer.kind)) { this.onRequest(offer, from, to, pick); return; }
     if (pick.name === "accept") {
       // Offers that crossed: they are already together.
       if (offer.kind === "ally" && from.band != null && from.band === to.band) return;
@@ -937,6 +936,7 @@ export class Engine {
         feel(from, to, 8, 6); feel(to, from, 8, 6);
         for (const s of [from, to]) if (s.goal.id === "trader") s.needs.purpose = Math.min(100, s.needs.purpose + 25);
         addLog(from, t, `traded ${d.giveN} ${d.give} to ${to.name} for 1 ${d.get}`, 0.6);
+        addFact(this, from, "bond", { who: to.id, why: "trade fairly" }, 0.1); addFact(this, to, "bond", { who: from.id, why: "trade fairly" }, 0.1);
         addLog(to, t, `traded 1 ${d.get} to ${from.name} for ${d.giveN} ${d.give}`, 0.6);
         this.emit("trade", `${from.name} traded ${d.giveN} ${d.give} to ${to.name} for 1 ${d.get}`, from);
       } else if (offer.kind === "pact") {
@@ -945,6 +945,7 @@ export class Engine {
         const a = bandOf(this, from), b = bandOf(this, to);
         feel(from, to, 12, 10); feel(to, from, 12, 10);
         for (const s of this.sims) if (s.alive && (s.band === from.band || s.band === to.band)) addLog(s, t, `${a.name} and ${b.name} made a pact: we share land and stand together`, 0.85);
+        addFact(this, from, "bond", { who: to.id, why: "made a pact" }, 0.3); addFact(this, to, "bond", { who: from.id, why: "made a pact" }, 0.3);
         this.emit("band", `${a.name} and ${b.name} made a pact`, from);
       } else {
         const wasIn = from.band;
@@ -954,6 +955,7 @@ export class Engine {
         feel(from, to, 15, 10); feel(to, from, 15, 10);
         addLog(host, t, fresh ? `formed ${band.name} with ${joiner.name}` : `${joiner.name} joined ${band.name}`, 0.9);
         addLog(joiner, t, fresh ? `formed ${band.name} with ${host.name}` : `joined ${band.name}`, 0.9);
+        addFact(this, from, "bond", { who: to.id, why: "are in one band" }, 0.5); addFact(this, to, "bond", { who: from.id, why: "are in one band" }, 0.5);
         this.emit("band", fresh ? `${from.name} and ${to.name} formed ${band.name}` : `${joiner.name} joined ${band.name}`, from);
       }
       speak(this, to, from, "accept", `accepting ${from.name}'s offer`);
@@ -961,12 +963,232 @@ export class Engine {
       feel(from, to, -5);
       const what = offer.kind === "ally" ? "alliance" : offer.kind;
       addLog(from, t, `${to.name} turned down my ${what}`, 0.4);
+      addFact(this, from, "grudge", { who: to.id, why: `turned down my ${what}` }, 0.15);
       addLog(to, t, `turned down ${from.name}'s ${what}`, 0.3);
       speak(this, to, from, "refuse", `turning down ${from.name}'s offer`);
     } else {
       speak(this, to, from, "attack", `attacking ${from.name} instead of answering their offer`);
       fight(this, to, from);
     }
+  }
+
+  // The answer to a request: give, promise, give back, deny, go and help, or refuse.
+  onRequest(offer, from, to, pick) {
+    const t = this.tick, item = offer.item;
+    switch (pick.name) {
+      case "give": case "giveback": {
+        const n = pick.name === "giveback" ? Math.min(to.inv[item] || 0, 2) : 1;
+        if (!(to.inv[item] > 0)) { addLog(from, t, `${to.name} agreed, but had no ${item} left`, 0.3); break; }
+        to.inv[item] -= n; if (!to.inv[item]) delete to.inv[item];
+        from.inv[item] = (from.inv[item] || 0) + n;
+        if (pick.name === "give") {
+          feel(from, to, 12, 8); feel(to, from, 3);
+          addFact(this, from, "debt", { who: to.id, why: `gave me ${item} when I asked` }, 0.5);
+          addLog(from, t, `${to.name} gave me ${item} when I asked`, 0.6);
+          addLog(to, t, `gave ${from.name} ${item} when they asked`, 0.5);
+          speak(this, to, from, "gift", `giving ${from.name} some ${item}`, { item });
+        } else {
+          const loss = findFact(from, "loss", to.id, item);
+          if (loss) dropFact(from, loss);
+          weaken(from, "grudge", to.id, 0.3);
+          feel(from, to, 2, -5); feel(to, from, -5);
+          addLog(from, t, `${to.name} gave back my ${item}`, 0.7);
+          addLog(to, t, `gave ${from.name} back the ${item}`, 0.6);
+          this.emit("theft", `${to.name} gave ${from.name} back the ${item}`, to);
+          speak(this, to, from, "refuse", `grudgingly giving back ${from.name}'s ${item}`, { item });
+        }
+        break;
+      }
+      case "promise":
+        addFact(this, to, "promise", { who: from.id, what: item }, 0.6);
+        feel(from, to, 4, 2);
+        addLog(from, t, `${to.name} promised to bring me ${item}`, 0.5);
+        addLog(to, t, `promised to bring ${from.name} ${item}`, 0.5);
+        speak(this, to, from, "accept", `promising to bring ${from.name} ${item} later`, { item });
+        break;
+      case "accept": {
+        // Agreeing to help replaces what I was doing.
+        const b = this.world.buildings.find((x) => x.id === offer.building);
+        const what = b ? BUILDINGS[b.kind].label : "building";
+        addLog(to, t, `agreed to help ${from.name} with the ${what}`, 0.5);
+        addLog(from, t, `${to.name} agreed to help with the ${what}`, 0.5);
+        feel(from, to, 6, 4);
+        speak(this, to, from, "accept", `agreeing to help ${from.name}`);
+        this.forceIntent(to, makeIntent("help", { who: from.id, building: offer.building, tag: from.name }, `help ${from.name} build the ${what}`, `I said I would.`, 1, "social"), `${from.name} asked for my help`);
+        break;
+      }
+      case "refuse": case "deny": {
+        const why = offer.kind === "demand" ? `denied taking my ${item}` : offer.kind === "helpme" ? "wouldn't help me" : `wouldn't share their ${item}`;
+        addFact(this, from, "grudge", { who: to.id, why }, offer.kind === "demand" ? 0.3 : 0.15);
+        feel(from, to, offer.kind === "demand" ? -10 : -5, offer.kind === "demand" ? -8 : 0);
+        addLog(from, t, `${to.name} ${why}`, 0.5);
+        addLog(to, t, offer.kind === "demand" ? `told ${from.name} I never took their ${item}` : `said no to ${from.name}`, 0.4);
+        speak(this, to, from, "refuse", offer.kind === "demand" ? `denying they took ${from.name}'s ${item}` : `turning ${from.name} down`);
+        break;
+      }
+      default:
+        speak(this, to, from, "attack", `attacking ${from.name} instead of answering`);
+        rel(to, from).lastAttack = t;
+        fight(this, to, from);
+    }
+  }
+
+  // --- the intent mind ------------------------------------------------------------------
+  // A turn starts with a choice only at a trigger; otherwise the current intent's plan spends
+  // the budget. See intent.js.
+  intentTurn(sim) {
+    const why = this.choiceTrigger(sim);
+    if (why) this.chooseIntent(sim, why);
+    else this.runIntent(sim);
+  }
+
+  choiceTrigger(sim) {
+    const m = mindOf(sim), it = m.intent;
+    if (it && !it.over) {
+      const k = KINDS[it.kind];
+      const st = k ? k.done(this, sim, it) : "I lost track of it";
+      if (st === true) return this.endIntent(sim, "done", `I finished: ${it.label}`);
+      if (typeof st === "string") return this.endIntent(sim, "failed", `I gave up on ${it.label}: ${st}`, st);
+      if (it.turns >= (k.maxTurns || 8)) return this.endIntent(sim, "failed", `I gave up on ${it.label}: it was taking too long`, "it took too long");
+      if ((it.fails || 0) >= 3) return this.endIntent(sim, "failed", `I gave up on ${it.label}: it kept going wrong`, "it kept going wrong");
+    }
+    if (!m.intent || m.intent.over) return m.trigger || m.lastEnd || "nothing to do yet";
+    const n = sim.needs;
+    if ((n.thirst > 90 && it.kind !== "quench") || (n.hunger > 90 && it.kind !== "feed")) return "I'm about to collapse";
+    if (m.trigger) return m.trigger;
+    if (n.thirst >= CONFIG.urgentThirst && !m.urgent.thirst && it.kind !== "quench") return "my thirst became urgent";
+    if (n.hunger >= CONFIG.urgentHunger && !m.urgent.hunger && it.kind !== "feed") return "my hunger became urgent";
+    const day = this.dayAt(this.tick);
+    if (m.choiceDay != null && m.choiceDay !== day && !this.night) return "a new day began";
+    if (this.night && m.nightDay !== day && it.kind !== "sleep") return "night fell";
+    if (m.turnsSince >= 4) return "time to take stock";
+    return null;
+  }
+
+  endIntent(sim, outcome, trigger, why = null) {
+    const m = mindOf(sim), it = m.intent;
+    it.over = outcome;
+    m.lastEnd = trigger;
+    const h = m.history.find((x) => x.id === it.id);
+    if (h) { h.outcome = outcome; h.end = this.tick; h.why = why; }
+    if (outcome === "failed") {
+      m.failed = m.failed || {};
+      m.failed[it.name] = this.tick;
+      const lack = /needs (\w+)|know of no (\w+)/.exec(why || "");
+      if (lack) addFact(this, sim, "belief", { what: `lack:${lack[1] || lack[2]}`, why: `I know of no ${lack[1] || lack[2]}` }, 0.5);
+      addLog(sim, this.tick, `gave up trying to ${it.label}: ${why}`, 0.5);
+    } else if (outcome === "done") {
+      addLog(sim, this.tick, `did what I set out to: ${it.label}`, 0.35);
+      if (it.drive === "goal") sim.needs.purpose = Math.min(100, sim.needs.purpose + 8);
+    }
+    return trigger;
+  }
+
+  chooseIntent(sim, why) {
+    const tr = sim.turn, m = mindOf(sim);
+    const { list } = candidates(this, sim);
+    const asked = this.tick;
+    m.trigger = null;
+    if (list.length === 1) {
+      this.onIntentChoice(sim, list, null, { name: list[0].name, probs: { [list[0].name]: 1 }, ms: 0 }, asked, why, true);
+      return;
+    }
+    const prompt = buildIntentPrompt(sim, this, list, why);
+    tr.pending = true;
+    const id = tr.id;
+    this.decider.decide({ simId: sim.id, what: `choosing what to do · ${why}`, prompt, system: INTENT_SYSTEM,
+      options: list.map((c) => ({ name: c.name, label: `${c.label}. ${c.why}`, cost: 0, score: c.score })) })
+      .then((res) => {
+        if (!sim.alive || !sim.turn || sim.turn.id !== id) return;
+        this.onIntentChoice(sim, list, prompt, res, asked, why, false);
+      });
+  }
+
+  onIntentChoice(sim, list, prompt, res, asked, why, only) {
+    const tr = sim.turn, m = mindOf(sim);
+    tr.pending = false;
+    let c = list.find((x) => x.name === res.name);
+    const invalid = !c;
+    if (!c) c = list[0];
+    sim.decisions.push({
+      tick: this.tick, asked, turn: tr.no, step: "intent", budget: tr.ctx.budget, left: tr.ctx.left,
+      menu: list.map((x) => ({ name: x.name, label: x.label, why: x.why, drive: x.keep ? "current" : x.drive, cost: 0 })), cut: null,
+      probs: res.probs || {}, name: c.name, raw: res.raw || null, invalid, ms: res.ms, waitMs: res.waitMs,
+      decider: only ? "code" : this.decider.name, prompt, intent: true, trigger: why, sys: "intent",
+    });
+    if (sim.decisions.length > CONFIG.historyCap) sim.decisions.shift();
+    const prev = m.intent && !m.intent.over ? m.intent : null;
+    if (c.keep && prev) {
+      const h = m.history.find((x) => x.id === prev.id);
+      if (h) h.kept = (h.kept || 0) + 1;
+    } else {
+      this.setIntent(sim, c, why);
+    }
+    m.turnsSince = 0;
+    m.choiceDay = this.dayAt(this.tick);
+    if (this.night) m.nightDay = m.choiceDay;
+    m.urgent = { thirst: sim.needs.thirst >= CONFIG.urgentThirst, hunger: sim.needs.hunger >= CONFIG.urgentHunger };
+    m.lastChoice = this.tick;
+    if (!invalid && !only) this.modelCaption(sim, m.intent.label);
+    this.runIntent(sim);
+  }
+
+  setIntent(sim, c, why) {
+    const m = mindOf(sim);
+    const prev = m.intent && !m.intent.over ? m.intent : null;
+    if (prev) {
+      prev.over = "dropped";
+      const h = m.history.find((x) => x.id === prev.id);
+      if (h) { h.outcome = "dropped"; h.end = this.tick; }
+    }
+    m.seq = (m.seq || 0) + 1;
+    const it = { ...c, id: `${sim.id}:${m.seq}`, since: this.tick, turns: 0, fails: 0, over: null };
+    delete it.keep; delete it.urgent;
+    m.intent = it;
+    m.history.push({ id: it.id, tick: this.tick, name: it.name, kind: it.kind, drive: it.drive, trigger: why, prev: prev ? prev.kind : null, prevTick: prev ? prev.since : null, outcome: null });
+    if (m.history.length > 80) m.history.shift();
+    addLog(sim, this.tick, `decided to ${it.label}`, 0.35);
+  }
+
+  // Someone else's request changed my mind (I agreed to help): no choice, the plan restarts.
+  forceIntent(sim, c, why) {
+    this.setIntent(sim, c, why);
+    const m = mindOf(sim);
+    m.turnsSince = 0;
+    m.trigger = null;
+    if (sim.turn && !(sim.turn.cur && sim.turn.cur.st.type === "sleep")) this.interrupt(sim, why, "quiet");
+  }
+
+  runIntent(sim) {
+    const tr = sim.turn, m = mindOf(sim), ctx = tr.ctx;
+    const it = m.intent;
+    m.turnsSince++;
+    const r = planIntent(this, sim, ctx, it);
+    it.turns++;
+    it.lastPlan = { tick: this.tick, did: r.did, outcome: r.outcome, why: r.why };
+    if (!r.steps.length && r.outcome === "blocked") {
+      const trig = this.endIntent(sim, "failed", `I gave up on ${it.label}: ${r.why}`, r.why);
+      if (!tr.rechose) { tr.rechose = true; this.chooseIntent(sim, trig); return; }
+    }
+    // The plan found nothing left to do: it is done, whatever the check said.
+    if (r.outcome === "done" && !r.steps.length) {
+      // Nothing was left to do: don't offer the same thing again for a while.
+      m.failed = m.failed || {};
+      m.failed[it.name] = this.tick;
+      const trig = this.endIntent(sim, "done", `I finished: ${it.label}`);
+      if (!tr.rechose) { tr.rechose = true; this.chooseIntent(sim, trig); return; }
+    } else if (r.outcome === "done") m.redecide = true;
+    for (const st of r.steps) tr.steps.push(st);
+    if (!tr.steps.length) tr.steps.push({ type: "rest", label: "rest a while", cost: Math.max(1, Math.min(ctx.left, 4)) });
+    tr.planning = false;
+  }
+
+  // Something new turned up: a find worth rethinking for, and the end of a belief that there was none.
+  onFind(sim, p) {
+    const lack = findFact(sim, "belief", null, `lack:${p.item}`);
+    if (lack) dropFact(sim, lack);
+    const firstWater = p.kind === "water" && ![...sim.places.keys()].some((id) => id !== p.id && this.world.patches[id].kind === "water");
+    if (firstWater || p.kind === "flint") { const m = mindOf(sim); m.trigger = m.trigger || `I found ${/s$/.test(p.label) ? "" : "a "}${p.label}`; }
   }
 
   eatEffect(sim, item, count, cooked) {
@@ -977,6 +1199,7 @@ export class Engine {
       n.health += f.health * count;
       sim.lastHarm = "poisonous toadstools";
       addLog(sim, this.tick, "ate toadstools and was violently sick", 0.9);
+      addFact(this, sim, "belief", { what: "toadstools", why: "toadstools made me sick" }, 0.9);
       this.emit("mishap", `${sim.name} ate poisonous toadstools`, sim);
     } else {
       addLog(sim, this.tick, `ate ${count} ${itemName(item, sim)}${cooked ? ", roasted" : ""}`, 0.1);
@@ -992,3 +1215,4 @@ function shortLabel(label) {
 }
 
 export { patchLabel };
+
