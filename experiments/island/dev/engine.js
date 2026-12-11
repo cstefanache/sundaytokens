@@ -360,9 +360,11 @@ export class Engine {
     this.plan(sim);
   }
 
+  // The next turn comes after a pause of the castaway's own length (an interrupted plan
+  // is thought over again at once).
   endTurn(sim) {
     sim.turn = null;
-    sim.nextTurnAt = this.tick + 1;
+    sim.nextTurnAt = this.tick + Math.max(1, CONFIG.turnGap + sim.pace);
     sim.status = "idle";
   }
 

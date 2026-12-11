@@ -39,7 +39,10 @@ body.side-closed #side { display: none; }
 h4 { margin: 12px 0 4px; color: var(--amber); font-weight: normal; text-transform: uppercase; letter-spacing: 1px; font-size: 11px; }
 
 .simlist, .events, .legend, .mem { list-style: none; margin: 0; padding: 0; }
-.simlist li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; cursor: pointer; border-bottom: 1px dotted var(--line); }
+.simlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; padding: 3px 4px; cursor: pointer; border-bottom: 1px dotted var(--line); }
+.simlist li small { flex-basis: 100%; padding-left: 14px; font-size: 11px; color: var(--dim); }
+.simlist li small b { font-weight: normal; color: var(--ink, #eadfc4); }
+.simlist li small b.warn { color: var(--pink); }
 .simlist li:hover { background: #2a2720; }
 .simlist li span { margin-left: auto; color: var(--dim); }
 .simlist li.dead { opacity: 0.5; }

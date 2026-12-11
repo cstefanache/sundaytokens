@@ -149,6 +149,8 @@ export function restore(engine, s) {
     turn: null,
     explored: x.explored || new Uint8Array(Math.ceil(w.N / CONFIG.exploreCell) ** 2),
     nextTurnAt: s.tick + 1,
+    // Castaways from saves made before paces get one from their id.
+    pace: x.pace ?? ((x.id * 7) % (2 * CONFIG.paceRange + 1)) - CONFIG.paceRange,
   }));
   for (const x of engine.sims) delete x.home;
   setNextSimId(s.nextSimId);

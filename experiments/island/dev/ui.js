@@ -330,6 +330,18 @@ export class UI {
     });
   }
 
+  // One short line under a castaway in the list: condition, how long it pauses between
+  // turns, and how many ticks its recent decisions took from asking to answer.
+  simStats(s) {
+    const n = s.needs;
+    const v = (label, x, bad) => `<b class="${bad ? "warn" : ""}">${label} ${Math.round(x)}</b>`;
+    const recent = s.decisions.filter((d) => d.asked != null && d.step !== "reply").slice(-10);
+    const took = recent.length ? recent.reduce((a, d) => a + (d.tick - d.asked), 0) / recent.length : null;
+    const gap = Math.max(1, CONFIG.turnGap + (s.pace ?? 0));
+    return `<small>${v("hp", n.health, n.health < 30)} · ${v("hunger", n.hunger, n.hunger >= 80)} · ${v("thirst", n.thirst, n.thirst >= 80)}</small>` +
+      `<small>pause <b>${gap}t</b> · decision <b>${took == null ? "–" : `${took < 1 ? "<1" : took.toFixed(1)}t`}</b> · <b>${s.decisions.length}</b> made</small>`;
+  }
+
   renderSimTab(full) {
     const root = $("#tab-sim");
     const sim = this.sim;
@@ -337,7 +349,7 @@ export class UI {
       const rows = this.e.sims
         .slice()
         .sort((a, b) => (b.alive - a.alive) || a.name.localeCompare(b.name))
-        .map((s) => `<li data-id="${s.id}" class="${s.alive ? "" : "dead"}"><i style="background:${s.colors.body}"></i>${esc(s.name)}<span>${esc(s.alive ? s.status : `died of ${s.diedOf}`)}</span></li>`)
+        .map((s) => `<li data-id="${s.id}" class="${s.alive ? "" : "dead"}"><i style="background:${s.colors.body}"></i>${esc(s.name)}<span>${esc(s.alive ? s.status : `died of ${s.diedOf}`)}</span>${s.alive ? this.simStats(s) : ""}</li>`)
         .join("");
       root.innerHTML = `<p class="hint">Click a castaway on the island, or pick one:</p><ul class="simlist">${rows}</ul>`;
       root.querySelectorAll("li").forEach((li) => {

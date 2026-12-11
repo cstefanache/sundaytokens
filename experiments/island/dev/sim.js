@@ -56,6 +56,7 @@ export function createSim(rng, x, y, tick, takenNames) {
     speech: null,
     whisper: null,
     chat: [],
+    pace: rng.int(-CONFIG.paceRange, CONFIG.paceRange), // added to the pause between turns
     nextTurnAt: tick + rng.int(0, 4),
   };
 }

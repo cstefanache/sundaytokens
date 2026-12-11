@@ -24,6 +24,8 @@ export const CONFIG = {
 
   tickMs: 500,          // target time per tick at 1× speed
   dayTicks: 240,        // one in-game day; 06:00 is tick 0 of a day
+  turnGap: 7,           // ticks a castaway pauses between turns, plus its own pace (3…11)…
+  paceRange: 4,         // …a fixed −4…+4 per castaway, so they don't all think at once
   maxWaitTicks: 2,      // the clock stalls rather than let a sim wait longer than this for a decision
 
   startSims: 8,

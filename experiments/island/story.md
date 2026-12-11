@@ -101,8 +101,12 @@ chat.
   world, never a broken one. The HUD shows effective ticks/s and how many sims are
   thinking.
 
-Turns are staggered across sims, and sims start acting on the first steps of a plan
-while the rest is still being decided, so the model always has a steady queue.
+Turns are staggered across sims: after a turn each castaway pauses 7 ticks plus its own
+pace, fixed at −4…+4 when it washes ashore (`turnGap`, `paceRange`): 3 to 11 ticks, or
+1.5 to 5.5 seconds at 1×. Shorter pauses would pile castaways up in the model's queue and
+stall the clock; longer ones would leave them standing idle for much of a turn. An interrupted plan is thought over straight
+away. Sims also start acting on the first steps of a plan while the rest is still being
+decided, so the model always has a steady queue.
 
 ### The island
 
