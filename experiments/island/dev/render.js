@@ -1,8 +1,15 @@
 // Pixel-art canvas: terrain bitmap, resource overlay, sims, night tint, camera and minimap.
 
 import { CONFIG, D } from "./config.js";
-import { BUILDINGS } from "./data.js";
+import { BUILDINGS, T } from "./data.js";
 import { paintIsland, icon, simSprite, heldTool } from "./art.js";
+
+// Where each finished building is drawn, in tiles around its own tile (x0, y0, x1, y1).
+const FOOTPRINT = {
+  shelter: [-3.6, -5.1, 4.6, 1.3], store: [-3.1, -4.75, 3.1, 1], rack: [-3.2, -3.6, 3.4, 1],
+  watchtower: [-2.7, -9, 2.7, 1.2], totem: [-2.4, -6.3, 2.4, 1], garden: [-2.75, -2.6, 3.5, 3.2],
+  site: [-2.1, -2.4, 2.4, 1.8],
+};
 
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24];
 
@@ -100,6 +107,44 @@ export class Renderer {
     return best;
   }
 
+  // What is under a point of the map, most specific first: buildings by their drawn shape,
+  // fires, graves, a patch's dots, and the camp and ground beneath. `sx, sy` in CSS pixels.
+  thingsAt(sx, sy) {
+    const [wx, wy] = this.toWorld(sx, sy);
+    const w = this.world, e = this.engine, N = w.N;
+    const out = { sim: this.simAt(sx, sy), building: null, fire: null, body: null, patch: null, camp: null, terrain: null };
+    const tx = Math.floor(wx), ty = Math.floor(wy);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N) return out;
+    out.terrain = w.terrain[ty * N + tx];
+    const inBox = (b, [x0, y0, x1, y1]) => wx >= b.x + x0 && wx <= b.x + x1 && wy >= b.y + y0 && wy <= b.y + y1;
+    // Front to back: the last drawn (lowest on screen) is the one on top.
+    const order = w.buildings.slice().sort((a, b) => b.y - a.y);
+    for (const b of order) {
+      if (b.kind === "palisade" && b.done) {
+        const camp = e.camps.find((c) => c.id === b.camp);
+        const r = camp ? Math.max(4, camp.r * 0.85) : 4;
+        const d = Math.hypot(wx - (camp ? camp.x : b.x) - 0.5, wy + 0.4 - (camp ? camp.y : b.y) - 0.5);
+        if (Math.abs(d - r) < 0.7) { out.building = b; break; }
+        continue;
+      }
+      if (inBox(b, b.done ? FOOTPRINT[b.kind] || FOOTPRINT.site : FOOTPRINT.site)) { out.building = b; break; }
+    }
+    out.fire = w.fires.find((f) => Math.abs(wx - f.x) < 1.6 && wy > f.y - 1.6 && wy < f.y + 1) || null;
+    out.body = w.bodies.find((b) => Math.abs(wx - b.x) < 1.4 && wy > b.y - 2 && wy < b.y + 1.2) || null;
+    for (const p of w.patches) {
+      if (p.kind === "water") {
+        if (out.terrain === T.FRESH && Math.hypot(wx - p.ax, wy - p.ay) <= p.r + 1 && !out.patch) out.patch = p;
+        continue;
+      }
+      const show = Math.ceil((p.amount / p.max) * p.dots.length);
+      const dots = show > 0 ? p.dots.slice(0, show) : p.dots;
+      if (dots.some(([dx, dy]) => tx === dx && ty === dy) || (show <= 0 && Math.hypot(wx - p.ax - 0.5, wy - p.ay - 0.5) <= Math.max(1, p.r))) { out.patch = p; break; }
+    }
+    let bd = Infinity;
+    for (const c of e.camps) { const d = Math.hypot(c.x + 0.5 - wx, c.y + 0.5 - wy); if (d <= c.r && d < bd) { bd = d; out.camp = c; } }
+    return out;
+  }
+
   // Everything on the ground that changes as the island is played: camps, patches,
   // buildings and graves. Drawn in tile units at S pixels per tile.
   drawOverlay() {
@@ -141,6 +186,8 @@ export class Renderer {
       g.fillStyle = colour(c);
       g.beginPath(); g.moveTo(c.x + 0.65, c.y - 4); g.lineTo(c.x + 3, c.y - 3.25); g.lineTo(c.x + 0.65, c.y - 2.5); g.closePath(); g.fill();
     }
+    // Garden beds lie under the vegetables growing in them.
+    for (const b of w.buildings) if (b.kind === "garden" && b.done) this.drawGardenBed(g, b);
     for (const p of w.patches) {
       if (p.kind === "water") continue;
       const show = Math.ceil((p.amount / p.max) * p.dots.length);
@@ -149,7 +196,9 @@ export class Renderer {
         g.drawImage(icon(p.kind, p.poisonous, (dx * 7 + dy * 3) % 2), dx, dy, 1, 1);
       }
     }
-    for (const b of w.buildings) this.drawBuilding(g, b, colour);
+    // Back to front, so a tall building in front covers the one behind; walls go first.
+    const order = w.buildings.slice().sort((a, b) => (a.kind === "palisade" && a.done ? -1e6 : a.y) - (b.kind === "palisade" && b.done ? -1e6 : b.y));
+    for (const b of order) this.drawBuilding(g, b, colour);
     for (const b of w.bodies) {
       const bx = Math.round(b.x), by = Math.round(b.y);
       g.fillStyle = "#5a4a38"; g.fillRect(bx - 1.25, by + 0.25, 2.5, 0.75);
@@ -183,39 +232,72 @@ export class Renderer {
     }
     switch (b.kind) {
       case "shelter": {
+        // A plank hut under a steep thatched roof, the right side of the roof in shade.
         R(shadow, -3, 0.75, 7.5, 0.6);
         R(dark, -2.75, -2, 5.5, 3);
         R("#6b4524", -2.5, -1.75, 5, 2.5);
+        R("#57381c", 1.25, -1.75, 1.25, 2.5);
         for (let i = 1; i < 4; i++) R("#4a2e14", -2.5 + i * 1.25, -1.75, 0.12, 2.5);
         P(dark, [[-3.6, -1.4], [0.5, -5.1], [4.6, -1.4]]);
         P("#a07a3a", [[-3.1, -1.75], [0.5, -4.6], [4.1, -1.75]]);
-        for (const yy of [-2.5, -3.4]) { const half = ((yy + 4.6) / 2.85) * 3.6; R("#86642e", 0.5 - half, yy, half * 2, 0.15); }
+        P("#86642e", [[0.5, -4.6], [4.1, -1.75], [0.5, -1.75]]);
+        for (const yy of [-2.5, -3.4]) { const half = ((yy + 4.6) / 2.85) * 3.6; R("#6e5226", 0.5 - half, yy, half * 2, 0.15); }
+        R("#c49a52", 0.25, -4.75, 0.5, 0.3);
         R("#1c120a", 0, -1, 1, 1.75);
+        R("#3a2612", -0.06, -1.06, 1.12, 0.12);
         break;
       }
-      case "store":
-        R(shadow, -2.25, 0.75, 5, 0.5);
-        R(dark, -2.25, -2.85, 4.5, 3.85);
-        R("#7a5530", -2, -2, 4, 2.75);
-        R("#5a3b1c", -2, -1.1, 4, 0.15); R("#5a3b1c", -2, -0.2, 4, 0.15);
-        R("#a07a48", -2, -2.6, 4, 0.75); R("#c09a60", -2, -2.6, 4, 0.2);
-        R("#2a1d12", -0.25, -1.85, 0.5, 0.5);
+      case "store": {
+        // A granary on stilts, safe from rats and damp, with sacks and a pot by the ladder.
+        R(shadow, -2.5, 0.75, 5.5, 0.5);
+        for (const dx of [-2, 1.75]) { R(dark, dx - 0.06, -0.6, 0.37, 1.6); R("#5a3b1c", dx, -0.5, 0.25, 1.5); }
+        R(dark, -2.35, -3, 4.7, 2.6);
+        R("#8a6238", -2.1, -2.75, 4.2, 2.2);
+        R("#6e4c2a", -2.1, -1.9, 4.2, 0.15); R("#6e4c2a", -2.1, -1.2, 4.2, 0.15);
+        R("#2a1d12", -0.4, -2.4, 0.8, 0.9);
+        P(dark, [[-2.9, -2.8], [0, -4.75], [2.9, -2.8]]);
+        P("#b08a48", [[-2.5, -3], [0, -4.45], [2.5, -3]]);
+        P("#94723a", [[0, -4.45], [2.5, -3], [0, -3]]);
+        R("#c9b38a", 2.35, -0.25, 0.75, 0.9); R("#a8925e", 2.35, -0.25, 0.75, 0.2);
+        R("#8a4a2a", -3.1, 0, 0.75, 0.75); R("#b0623a", -3.1, 0, 0.75, 0.2);
+        for (let k = 0; k < 3; k++) R("#5a3b1c", -0.85 + k * 0.6, -0.4 + k * 0.4, 0.4, 0.12);
         break;
-      case "rack":
-        R(dark, -2.1, -3.1, 0.45, 4.1); R("#5a3b1c", -2, -3, 0.25, 4);
-        R(dark, 1.9, -3.1, 0.45, 4.1); R("#5a3b1c", 2, -3, 0.25, 4);
-        R(dark, -2.35, -3.35, 4.95, 0.6); R("#8a6a3a", -2.25, -3.25, 4.75, 0.4);
-        for (let i = 0; i < 4; i++) { R("#c0503a", -1.3 + i * 0.9, -2.85, 0.35, 1); R("#e8866a", -1.3 + i * 0.9, -2.85, 0.35, 0.25); }
+      }
+      case "rack": {
+        // Two crossed-pole frames with a beam, fish hanging to smoke over a low fire.
+        R(shadow, -2.75, 0.75, 6, 0.4);
+        for (const dx of [-2.25, 2.25]) {
+          g.strokeStyle = dark; g.lineWidth = 0.4;
+          g.beginPath(); g.moveTo(x + dx - 0.9, y + 1); g.lineTo(x + dx + 0.6, y - 3.5); g.moveTo(x + dx + 0.9, y + 1); g.lineTo(x + dx - 0.6, y - 3.5); g.stroke();
+          g.strokeStyle = "#6b4524"; g.lineWidth = 0.22;
+          g.beginPath(); g.moveTo(x + dx - 0.9, y + 1); g.lineTo(x + dx + 0.6, y - 3.5); g.moveTo(x + dx + 0.9, y + 1); g.lineTo(x + dx - 0.6, y - 3.5); g.stroke();
+        }
+        R(dark, -2.9, -3.1, 6.3, 0.5); R("#8a6a3a", -2.8, -3, 6.1, 0.3);
+        for (let i = 0; i < 5; i++) {
+          const fx = -1.6 + i * 0.85;
+          R("#3a2a18", fx + 0.1, -2.7, 0.08, 0.3);
+          R(dark, fx - 0.06, -2.45, 0.42, 1.25);
+          R(i % 2 ? "#c98a4a" : "#b8c4c8", fx, -2.4, 0.3, 0.9);
+          R(i % 2 ? "#e0a868" : "#dfe8ea", fx, -2.4, 0.12, 0.9);
+          R(i % 2 ? "#a06a32" : "#8a9aa0", fx - 0.06, -1.55, 0.42, 0.25);
+        }
+        R("#8f8a80", -0.75, 0.5, 0.5, 0.35); R("#8f8a80", 0.75, 0.5, 0.5, 0.35);
+        R("#3a2a18", -0.3, 0.45, 1, 0.3); R("#ff7a1a", -0.1, 0.25, 0.6, 0.25);
         break;
+      }
       case "palisade": {
+        // Sharpened stakes along the camp's edge, only on land, with four gates.
         const camp = this.engine.camps.find((c) => c.id === b.camp);
-        const r = Math.max(4, Math.round(D(10, 4)));
+        const r = camp ? Math.max(4, camp.r * 0.85) : 4;
         const cx = (camp ? camp.x : x) + 0.5, cy = (camp ? camp.y : y) + 0.5;
+        const N = this.world.N, ter = this.world.terrain;
+        const land = (px, py) => { const tx = Math.floor(px), ty = Math.floor(py); if (tx < 0 || ty < 0 || tx >= N || ty >= N) return false; const t = ter[ty * N + tx]; return t !== T.DEEP && t !== T.SHALLOW && t !== T.FRESH; };
         const steps = Math.round((r * 2 * Math.PI) / 0.6);
         for (let i = 0; i < steps; i++) {
-          if (i % 14 < 2) continue; // gaps for gates
           const a = (i / steps) * Math.PI * 2;
+          if (Math.abs(Math.sin(2 * a)) < 0.07) continue; // gates at north, east, south and west
           const sx = cx + Math.cos(a) * r - 0.25, sy = cy + Math.sin(a) * r;
+          if (!land(sx + 0.25, sy)) continue;
           g.fillStyle = dark; g.fillRect(sx - 0.06, sy - 1.1, 0.62, 1.35);
           g.fillStyle = i % 2 ? "#6b4524" : "#8a6a3a"; g.fillRect(sx, sy - 0.75, 0.5, 0.95);
           g.fillRect(sx + 0.12, sy - 1, 0.25, 0.25);
@@ -232,22 +314,42 @@ export class Renderer {
         R("#5a3b1c", -2, -6.5, 0.25, 1); R("#5a3b1c", 1.75, -6.5, 0.25, 1);
         P(dark, [[-2.7, -6.3], [0, -8.2], [2.7, -6.3]]);
         P("#a07a3a", [[-2.3, -6.5], [0, -7.9], [2.3, -6.5]]);
+        P("#86642e", [[0, -7.9], [2.3, -6.5], [0, -6.5]]);
+        R(colour(b), 0.25, -9, 1, 0.5); R("#5a3b1c", 0.12, -9, 0.15, 1.2);
         break;
       case "totem": {
+        // A carved pole on a cairn: two faces, and wings painted in the band's colour.
         const col = colour(b);
-        R(shadow, -1, 0.75, 2.5, 0.4);
-        R(dark, -0.62, -6.12, 1.25, 7.12); R("#8a6a3a", -0.5, -6, 1, 7);
-        R(col, -0.75, -5.6, 1.5, 0.6); R(col, -1.6, -5.5, 0.85, 0.35); R(col, 0.75, -5.5, 0.85, 0.35);
-        R("#ffd84a", -0.32, -4.6, 0.25, 0.25); R("#ffd84a", 0.1, -4.6, 0.25, 0.25); R("#2a1d12", -0.25, -4.05, 0.5, 0.15);
-        R(col, -0.75, -3, 1.5, 0.6);
-        R("#ffd84a", -0.32, -2.1, 0.25, 0.25); R("#ffd84a", 0.1, -2.1, 0.25, 0.25);
+        R(shadow, -1.5, 0.75, 3.5, 0.4);
+        R("#8f8a80", -1.25, 0.25, 1, 0.6); R("#a8a296", 0.25, 0.25, 1, 0.6); R("#77726a", -0.5, -0.1, 1, 0.5);
+        R(dark, -0.62, -6.12, 1.25, 6.4); R("#8a6a3a", -0.5, -6, 1, 6.2); R("#6e5226", 0.25, -6, 0.25, 6.2);
+        P(dark, [[-0.6, -5.4], [-2.4, -6.3], [-2.2, -5], [-0.6, -4.8]]);
+        P(dark, [[0.6, -5.4], [2.4, -6.3], [2.2, -5], [0.6, -4.8]]);
+        P(col, [[-0.5, -5.3], [-2.15, -6], [-2, -5.1], [-0.5, -4.95]]);
+        P(col, [[0.5, -5.3], [2.15, -6], [2, -5.1], [0.5, -4.95]]);
+        for (const fy of [-4.4, -2.2]) {
+          R(col, -0.5, fy - 0.35, 1, 0.25);
+          R("#1c120a", -0.35, fy, 0.25, 0.25); R("#1c120a", 0.1, fy, 0.25, 0.25);
+          R("#ffd84a", -0.29, fy + 0.06, 0.12, 0.12); R("#ffd84a", 0.16, fy + 0.06, 0.12, 0.12);
+          R("#5a3b1c", -0.12, fy + 0.35, 0.25, 0.4);
+          R("#1c120a", -0.35, fy + 0.9, 0.7, 0.2);
+        }
         break;
       }
       case "garden":
-        R("#6b4524", -3, 2.15, 7, 0.2);
-        for (let i = 0; i < 5; i++) { R(dark, -3.06 + i * 1.6, 1.75, 0.4, 0.9); R("#5a3b1c", -3 + i * 1.6, 1.8, 0.28, 0.8); }
+        // The bed is drawn under the crops (drawGardenBed); here, its corner posts.
+        for (const [dx, dy] of [[-2.75, -1.75], [3.25, -1.75], [-2.75, 3], [3.25, 3]]) { R(dark, dx - 0.06, dy - 0.81, 0.37, 1.12); R("#8a6a3a", dx, dy - 0.75, 0.25, 1); }
         break;
     }
+  }
+
+  // A garden's tilled bed: dark soil in furrows, the size of the patch that grows on it.
+  drawGardenBed(g, b) {
+    const { x, y } = b;
+    g.fillStyle = "rgba(14, 11, 8, 0.6)"; g.fillRect(x - 2.62, y - 2.37, 6, 5.5);
+    g.fillStyle = "#5a3b1c"; g.fillRect(x - 2.5, y - 2.25, 5.75, 5.25);
+    g.fillStyle = "#3e2812";
+    for (let r = 0; r < 5; r++) g.fillRect(x - 2.5, y - 2 + r, 5.75, 0.3);
   }
 
   nightAmount() {

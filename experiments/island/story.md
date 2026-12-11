@@ -143,7 +143,13 @@ most of the character still comes from what code offers and how it is named.
 ### Watching and questioning
 
 - **Canvas:** pixel art from 1× to 8× zoom with a minimap, name tags, speech bubbles and the
-  model's pick over each castaway, and a follow mode.
+  model's pick over each castaway, and a follow mode. Buildings are drawn back to front: a
+  thatched hut, a granary on stilts, a rack of hanging fish, a watchtower flying the band's
+  colour, a carved totem, a tilled garden bed, and a palisade of stakes along the camp's
+  edge, on land only.
+- **Hover** anything for a card: a castaway's state and intent, a building and what it does
+  or still needs, a store's contents, a fire, a grave, a patch and how much is left, and
+  the ground and camp beneath.
 - **Castaways tab:** needs, the current intent and why, and inspector tabs: **Decisions**
   (each choice with its trigger, options, drives, reasons, probabilities and prompt),
   **Memory** (facts, recent intents, diary, lessons, people, places, the raw log) and **Ask**
@@ -162,7 +168,7 @@ it without a seed resumes it. Terrain comes back from the seed; the save holds w
 and every castaway whole, but not plans in progress. History (decisions, logs, events, spoken
 lines, Ask) covers two in-game days; memories and the story's chapters are kept. Prompts are
 saved only on each castaway's latest three decisions. **New island** asks first, then
-replaces the one save.
+replaces the one save. `?nosave=1` opens an island that never writes the save.
 
 ### Hosting note
 

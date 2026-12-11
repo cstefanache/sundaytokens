@@ -31,9 +31,13 @@ if (size >= 32 && size <= 2048) applySize(size);
 const sims = parseInt(q.get("sims"), 10);
 if (sims >= 0 && sims <= 200) CONFIG.startSims = sims;
 
+// ?nosave=1: never write the saved island (for test pages next to a real one).
+const noSave = q.get("nosave") === "1";
+
 const world = generateWorld(seed, CONFIG.size);
 const engine = new Engine(world, null);
 engine.paused = true;
+engine.noSave = noSave;
 const resumed = !!(saved && restore(engine, saved));
 const renderer = new Renderer(document.getElementById("view"), document.getElementById("mini"), engine);
 const ui = new UI(engine, renderer);

@@ -5,8 +5,8 @@ import { RES, RECIPES, BUILDINGS, itemName, TRAITS, TERRAIN_NAME } from "./data.
 import { needWords, computeBudget, ageWords, clock } from "./sim.js";
 import { patchLabel } from "./actions.js";
 import { randomSeed } from "./rng.js";
-import { relWords, bandOf, homeFor } from "./social.js";
-import { campsOf, campLabel } from "./camps.js";
+import { relWords, bandOf, homeFor, claimWho } from "./social.js";
+import { campsOf, campLabel, holderName, missing, missingWords } from "./camps.js";
 import { clearSave } from "./save.js";
 import { INTENT_SYSTEM, REPLY_SYSTEM, intentSummary } from "./intent.js";
 import { factsOf, factWords } from "./facts.js";
@@ -87,6 +87,30 @@ export class UI {
         r.clampCam();
       }
     });
+    // Hovering: a small card naming what is under the pointer, kept fresh as things move.
+    const tip = document.createElement("div");
+    tip.id = "hover";
+    tip.hidden = true;
+    cv.parentElement.appendChild(tip);
+    let hoverAt = null;
+    const showHover = () => {
+      if (!hoverAt) { tip.hidden = true; return; }
+      const html = this.hoverHtml(r.thingsAt(hoverAt[0], hoverAt[1]));
+      if (!html) { tip.hidden = true; return; }
+      if (tip.innerHTML !== html) tip.innerHTML = html;
+      tip.hidden = false;
+      const W = cv.clientWidth, H = cv.clientHeight;
+      const x = hoverAt[0] + 14 + tip.offsetWidth > W ? hoverAt[0] - 14 - tip.offsetWidth : hoverAt[0] + 14;
+      const y = Math.min(H - tip.offsetHeight - 4, hoverAt[1] + 14);
+      tip.style.left = `${Math.max(4, x)}px`; tip.style.top = `${Math.max(4, y)}px`;
+    };
+    cv.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType !== "mouse" || ev.buttons) { hoverAt = null; tip.hidden = true; return; }
+      hoverAt = [ev.offsetX, ev.offsetY];
+      showHover();
+    });
+    cv.addEventListener("pointerleave", () => { hoverAt = null; tip.hidden = true; });
+    setInterval(() => { if (hoverAt) showHover(); }, 250);
     const up = (ev) => {
       pointers.delete(ev.pointerId);
       if (pointers.size < 2) pinch = null;
@@ -498,6 +522,54 @@ export class UI {
       this.renderedDecisions = list.length;
     }
     while (box.children.length > list.length && box.children.length > 1) box.lastElementChild.remove();
+  }
+
+  // The hover card: the castaway, building, fire, grave or patch under the pointer, then the
+  // ground and whose camp it is.
+  hoverHtml(t) {
+    const e = this.e, rows = [];
+    const who = (h) => esc(holderName(e, h));
+    if (t.sim) {
+      const s = t.sim, it = s.mind && s.mind.intent && !s.mind.intent.over ? s.mind.intent : null;
+      rows.push(`<b>${esc(s.name)}</b> · ${esc(s.status)}`);
+      if (it) rows.push(`wants to ${esc(it.label)}`);
+      rows.push(`<small>hp ${Math.round(s.needs.health)} · hunger ${Math.round(s.needs.hunger)} · thirst ${Math.round(s.needs.thirst)} · ${esc(s.goal.id)}</small>`);
+    } else if (t.building) {
+      const b = t.building, def = BUILDINGS[b.kind];
+      if (b.done) {
+        rows.push(`<b>${esc(def.label)}</b> of ${who(b)}`);
+        rows.push(`<small>${esc(def.what)}</small>`);
+        if (b.kind === "store") {
+          const items = Object.entries(b.items || {}).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${esc(k)}`);
+          rows.push(`holds ${items.length ? items.join(", ") : "nothing"}`);
+        }
+        if (b.kind === "garden" && b.patch != null) { const p = e.world.patches[b.patch]; if (p) rows.push(`${Math.floor(p.amount)} of ${p.max} vegetables ready`); }
+      } else if (b.ruined) {
+        rows.push(`<b>abandoned ${esc(def.label)} site</b>`);
+      } else {
+        const m = missing(b);
+        rows.push(`<b>${esc(def.label)}</b> being built by ${who(b)}`);
+        rows.push(Object.keys(m).length ? `needs ${esc(missingWords(m))}` : `needs ${Math.ceil(def.work - b.work)} more work`);
+      }
+    } else if (t.fire) {
+      const f = t.fire;
+      rows.push(`<b>campfire</b>${f.ownerName ? ` lit by ${esc(f.ownerName)}` : ""}`);
+      if (f.ticks != null) rows.push(`<small>burns about ${Math.max(1, Math.round((f.ticks / CONFIG.dayTicks) * 24))} more hours</small>`);
+    } else if (t.body) {
+      rows.push(`<b>grave of ${esc(t.body.name)}</b>`);
+      rows.push(`<small>died on day ${e.dayAt(t.body.tick)}</small>`);
+    } else if (t.patch) {
+      const p = t.patch;
+      const poison = p.poisonous ? " <small>(poisonous)</small>" : "";
+      rows.push(`<b>${esc(p.label)}</b>${poison}`);
+      if (p.kind !== "water") rows.push(Math.floor(p.amount) > 0 ? `${Math.floor(p.amount)} of ${p.max} ${esc(itemName(p.item))} left` : "picked bare, regrowing");
+      if (p.claim) rows.push(`<small>on ${esc(claimWho(e, p))}'s land</small>`);
+    }
+    if (t.terrain == null) return rows.join("<br>");
+    const ground = [TERRAIN_NAME[t.terrain]];
+    if (t.camp) ground.push(`${esc(holderName(e, t.camp))}'s camp`);
+    rows.push(`<small class="dim">${ground.join(" · ")}</small>`);
+    return rows.join("<br>");
   }
 
   // One decision: what the model was told, what it answered, and what that became.
