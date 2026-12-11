@@ -254,11 +254,14 @@ export class Renderer {
       const x = Math.round(s.px + (s.x - s.px) * a), y = Math.round(s.py + (s.y - s.py) * a);
       const st = s.turn && s.turn.cur ? s.turn.cur.st.type : null;
       if (st === "sleep") {
+        c.fillStyle = "rgba(10, 8, 6, 0.3)"; c.fillRect(x - 3, y - 1, 6, 3);
         c.fillStyle = s.colors.head; c.fillRect(x - 2, y, 1, 1);
         c.fillStyle = s.colors.body; c.fillRect(x - 1, y, 2, 1);
         c.fillStyle = s.colors.legs; c.fillRect(x + 1, y, 1, 1);
         continue;
       }
+      // a dark outline so castaways stand out from the ground
+      c.fillStyle = "rgba(10, 8, 6, 0.3)"; c.fillRect(x - 2, y - 4, 4, 6);
       c.fillStyle = s.colors.head; c.fillRect(x - 1, y - 3, 2, 1);
       c.fillStyle = s.colors.body; c.fillRect(x - 1, y - 2, 2, 2);
       c.fillStyle = s.colors.legs;
@@ -287,87 +290,123 @@ export class Renderer {
       c.globalCompositeOperation = "source-over";
     }
 
-    // labels and markers in screen space
-    c.font = `${10 * dpr}px ui-monospace, Menlo, monospace`;
-    c.textAlign = "center";
+    // lines between castaways doing something together, then one tag per castaway
+    this.drawLinks(c, a, dpr);
+    this.drawTags(c, time, a, z, dpr);
+    this.drawMini();
+  }
+
+  // Who is doing something with whom: a line between them, coloured by what it is.
+  drawLinks(c, a, dpr) {
+    const KIND = { attack: "#ff5c8a", driveoff: "#ff5c8a", steal: "#ff5c8a", help: "#7fdc4a", gift: "#7fdc4a", ally: "#7fdc4a", pact: "#7fdc4a",
+      talk: "#8fd3ff", lie: "#8fd3ff", trade: "#8fd3ff", approach: "rgba(234, 223, 196, 0.6)" };
+    const pos = (s) => this.toScreen(s.px + (s.x - s.px) * a, s.py + (s.y - s.py) * a - 1.5).map((v) => v * dpr);
+    c.save();
+    c.lineWidth = 1.5 * dpr;
+    for (const s of this.engine.sims) {
+      const st = s.alive && s.turn && s.turn.cur ? s.turn.cur.st : null;
+      if (!st || !KIND[st.type] || st.target == null) continue;
+      const o = this.engine.simById(st.target);
+      if (!o || !o.alive) continue;
+      const [x1, y1] = pos(s), [x2, y2] = pos(o);
+      c.strokeStyle = KIND[st.type];
+      c.globalAlpha = 0.85;
+      c.setLineDash(st.type === "approach" ? [3 * dpr, 3 * dpr] : []);
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      // a dot on the one it is aimed at
+      c.setLineDash([]);
+      c.fillStyle = KIND[st.type];
+      c.beginPath(); c.arc(x2, y2, 2 * dpr, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  // One tag per castaway: its name in its own colour, and under it what it says (speech),
+  // what the model just picked (amber) or what it is doing (dim). Tags are placed so they
+  // don't cover each other; a tag pushed away from its castaway gets a thin line back to it.
+  drawTags(c, time, a, z, dpr) {
+    const e = this.engine, W = this.canvas.width, now = performance.now();
+    const tags = [];
     for (const s of e.sims) {
       if (!s.alive) continue;
-      const [sx, sy] = this.toScreen(s.px + (s.x - s.px) * a + 0, s.py + (s.y - s.py) * a - 3);
+      const [sx, sy] = this.toScreen(s.px + (s.x - s.px) * a, s.py + (s.y - s.py) * a - 4);
       const X = sx * dpr, Y = sy * dpr;
       const thinking = s.turn && s.turn.pending;
-      if (z >= 3) {
-        c.fillStyle = "rgba(0,0,0,0.6)";
-        c.fillText(s.name, X + dpr, Y - 5 * dpr + dpr);
-        c.fillStyle = s === this.selected ? "#ffb000" : "#eadfc4";
-        c.fillText(s.name, X, Y - 5 * dpr);
-        if (thinking) {
-          const n = ((time / 250) | 0) % 4;
-          c.fillStyle = "#ffb000";
-          c.fillText(".".repeat(n), X, Y - 15 * dpr);
-        }
-      } else if (thinking && ((time / 300) | 0) % 2) {
-        c.fillStyle = "#ffb000";
-        c.fillRect(X - dpr, Y - 3 * dpr, 2 * dpr, 2 * dpr);
+      const cap = s.caption && now - s.caption.at <= s.caption.ms ? s.caption : null;
+      if (s.caption && !cap) s.caption = null;
+      let kind = "name", text = null, fade = 1;
+      if (s.speech) { kind = "speech"; text = `“${s.speech.text}”`; }
+      else if (cap) { kind = cap.model ? "model" : "action"; text = cap.model ? `› ${cap.text}` : cap.text; fade = Math.min(1, (cap.ms - (now - cap.at)) / (cap.model ? 1200 : 700)); }
+      const sel = s === this.selected;
+      // Zoomed out: only castaways with something to say, and the selected one.
+      if (z < 2 || (z < 3 && kind === "name" && !sel)) {
+        if (thinking && ((time / 300) | 0) % 2) { c.fillStyle = "#ffb000"; c.fillRect(X - dpr, Y - 2 * dpr, 2 * dpr, 2 * dpr); }
+        if (!sel) continue;
       }
-      // Caption: the model's pick in an amber box, or a small label that floats up and fades.
-      // It sits above the speech bubble when there is one.
-      const cap = s.caption;
-      if (cap && z >= 2) {
-        const age = performance.now() - cap.at;
-        if (age > cap.ms) s.caption = null;
-        else {
-          const fade = Math.min(1, (cap.ms - age) / (cap.model ? 1200 : 700));
-          const base = Y - (z >= 3 ? 20 : 8) * dpr - (s.speech ? 17 * dpr : 0);
-          c.save();
-          c.globalAlpha = fade;
-          // Narrow boxes: the text wraps, and "→ then …" starts a line of its own.
-          const fs = (cap.model ? 9 : 8) * dpr, lh = fs + 2 * dpr;
-          c.font = `${fs}px ui-monospace, Menlo, monospace`;
-          const lines = wrapText(c, cap.model ? `› ${cap.text}` : cap.text, CONFIG.captionWidth * dpr, 3);
-          const tw = Math.max(...lines.map((l) => c.measureText(l).width));
-          const top = base - (lines.length - 1) * lh;
-          if (cap.model) {
-            const pad = 3 * dpr;
-            c.fillStyle = "rgba(20, 18, 14, 0.88)";
-            c.fillRect(X - tw / 2 - pad, top - fs - pad / 2, tw + pad * 2, lines.length * lh + pad);
-            c.strokeStyle = "rgba(255, 176, 0, 0.7)";
-            c.lineWidth = dpr;
-            c.strokeRect(X - tw / 2 - pad + dpr / 2, top - fs - pad / 2 + dpr / 2, tw + pad * 2 - dpr, lines.length * lh + pad - dpr);
-            c.fillStyle = "#ffb000";
-            lines.forEach((l, i) => c.fillText(l, X, top + i * lh));
-          } else {
-            const rise = Math.min(1, age / cap.ms) * 8 * dpr;
-            lines.forEach((l, i) => {
-              c.fillStyle = "rgba(0,0,0,0.7)";
-              c.fillText(l, X + dpr, top + i * lh - rise + dpr);
-              c.fillStyle = "#d8f0c0";
-              c.fillText(l, X, top + i * lh - rise);
-            });
-          }
-          c.restore();
-        }
+      const prio = (sel ? 100 : 0) + { speech: 40, model: 30, action: 10, name: 0 }[kind];
+      tags.push({ s, X, Y, kind, text, fade, thinking, sel, prio });
+    }
+    tags.sort((p, q) => q.prio - p.prio);
+
+    const fs = 9 * dpr, lh = fs + 2 * dpr, pad = 3 * dpr, maxW = CONFIG.captionWidth * dpr;
+    const placed = [];
+    const hit = (r) => placed.some((p) => r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h && r.y + r.h > p.y);
+    for (const t of tags) {
+      c.font = `bold ${fs}px ui-monospace, Menlo, monospace`;
+      const dots = t.thinking ? " " + ".".repeat(((time / 250) | 0) % 4).padEnd(3, " ") : "";
+      const head = t.s.name + dots;
+      let w = c.measureText(head).width;
+      c.font = `${fs}px ui-monospace, Menlo, monospace`;
+      const lines = t.text ? wrapText(c, t.text, maxW, t.kind === "speech" ? 3 : 2) : [];
+      for (const l of lines) w = Math.max(w, c.measureText(l).width);
+      const bw = w + pad * 2, bh = (1 + lines.length) * lh + pad;
+      // Try right above the castaway, then higher, then to either side.
+      const gap = 3 * dpr;
+      const spots = [];
+      for (let k = 0; k < 5; k++) for (const dx of [0, -(bw / 2 + 4 * dpr), bw / 2 + 4 * dpr]) spots.push([dx, -k * (bh / 2 + gap)]);
+      let r = null;
+      for (const [dx, dy] of spots) {
+        const cand = { x: Math.max(2, Math.min(W - bw - 2, t.X - bw / 2 + dx)), y: t.Y - bh - gap + dy, w: bw, h: bh };
+        if (!hit(cand)) { r = cand; break; }
       }
-      // Speech bubble: a short line said to someone, shown for a few seconds.
-      if (s.speech && z >= 2) {
-        let text = s.speech.text;
-        if (text.length > 48) text = text.slice(0, 46) + "…";
-        const by = Y - (z >= 3 ? 22 : 10) * dpr;
-        const tw = c.measureText(text).width;
-        const pad = 4 * dpr;
-        c.fillStyle = "rgba(234, 223, 196, 0.92)";
-        c.fillRect(X - tw / 2 - pad, by - 11 * dpr, tw + pad * 2, 15 * dpr);
-        c.fillRect(X - dpr, by + 4 * dpr, 2 * dpr, 3 * dpr);
-        c.fillStyle = "#1a1712";
-        c.fillText(text, X, by);
+      // No room: name-only tags and plain actions give way; the rest overlap at the top spot.
+      if (!r) {
+        if (t.kind === "name" || t.kind === "action") continue;
+        r = { x: Math.max(2, Math.min(W - bw - 2, t.X - bw / 2)), y: t.Y - bh - gap, w: bw, h: bh };
       }
-      if (s === this.selected) {
-        const r = Math.max(5, 4 * z) * dpr;
-        c.strokeStyle = "#ffb000";
-        c.lineWidth = dpr;
-        c.strokeRect(X - r, Y - r * 0.6, r * 2, r * 2);
+      placed.push(r);
+      c.save();
+      c.globalAlpha = t.fade;
+      const col = t.s.colors.body;
+      // leader line when the tag is not right above its castaway
+      const bx = r.x + r.w / 2, by = r.y + r.h;
+      if (Math.abs(bx - t.X) > 2 * dpr || t.Y - by > gap + dpr) {
+        c.strokeStyle = col; c.lineWidth = dpr;
+        c.beginPath(); c.moveTo(Math.max(r.x, Math.min(r.x + r.w, t.X)), by); c.lineTo(t.X, t.Y - dpr); c.stroke();
+      }
+      c.fillStyle = t.kind === "speech" ? "rgba(234, 223, 196, 0.95)" : "rgba(16, 14, 11, 0.86)";
+      c.fillRect(r.x, r.y, r.w, r.h);
+      // a strip in the castaway's colour, and a frame that says what kind of tag it is
+      c.fillStyle = col;
+      c.fillRect(r.x, r.y, 2 * dpr, r.h);
+      c.strokeStyle = t.sel ? "#ffb000" : t.kind === "model" ? "rgba(255, 176, 0, 0.75)" : t.kind === "speech" ? col : "rgba(234, 223, 196, 0.18)";
+      c.lineWidth = (t.sel ? 2 : 1) * dpr;
+      c.strokeRect(r.x + c.lineWidth / 2, r.y + c.lineWidth / 2, r.w - c.lineWidth, r.h - c.lineWidth);
+      c.textAlign = "left";
+      c.font = `bold ${fs}px ui-monospace, Menlo, monospace`;
+      c.fillStyle = t.kind === "speech" ? "#1a1712" : col;
+      c.fillText(head, r.x + pad + dpr, r.y + pad / 2 + fs);
+      c.font = `${fs}px ui-monospace, Menlo, monospace`;
+      c.fillStyle = t.kind === "speech" ? "#1a1712" : t.kind === "model" ? "#ffb000" : "#c9d8b8";
+      lines.forEach((l, i) => c.fillText(l, r.x + pad + dpr, r.y + pad / 2 + fs + (i + 1) * lh));
+      c.restore();
+      if (t.sel) {
+        const rr = Math.max(5, 4 * z) * dpr;
+        c.strokeStyle = "#ffb000"; c.lineWidth = dpr;
+        c.strokeRect(t.X - rr, t.Y - rr * 0.2, rr * 2, rr * 2);
       }
     }
-    this.drawMini();
+    c.textAlign = "center";
   }
 
   drawMini() {
