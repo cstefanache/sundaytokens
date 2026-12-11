@@ -52,7 +52,8 @@ h4 { margin: 12px 0 4px; color: var(--amber); font-weight: normal; text-transfor
 .events li:hover { color: var(--amber); }
 .events small { color: var(--dim); }
 .ev-death { color: var(--pink); }
-.ev-craft, .ev-discovery { color: var(--green); }
+.ev-craft, .ev-discovery, .ev-build { color: var(--green); }
+.ev-camp { color: var(--amber); }
 
 .insp-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .insp-head .back { padding: 0 6px; }

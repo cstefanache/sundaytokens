@@ -1,11 +1,12 @@
 // Relationships, bands and the social actions: talk, lie, gift, trade, alliances,
-// helping, stealing and fights. Menus offer these; code resolves what happens.
+// pacts, helping, stealing and fights. Menus offer these; code resolves what happens.
 
 import { CONFIG, D } from "./config.js";
 import { FOOD, TOOLS, RES, itemName } from "./data.js";
 import { dirName } from "./world.js";
 import { addLog } from "./sim.js";
 import { patchLabel } from "./actions.js";
+import { holds, allied, intruding, campLabel, pactBetween, breakPact, campsJoinBand, campsBandGone, behindPalisade, holderName, shelterFor, friendlyTo } from "./camps.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const u = (v) => clamp(v, 0, 100) / 100;
@@ -37,7 +38,7 @@ export function relWords(sim, other) {
 
 // --- bands --------------------------------------------------------------------------
 const BAND_A = ["Driftwood", "Salt", "Coral", "Lantern", "Gull", "Tide", "Ember", "Reef", "Palm", "Shell", "Storm", "Flint"];
-const BAND_B = ["Crew", "Band", "Circle", "Kin", "Camp", "Company", "Watch", "Clan"];
+const BAND_B = ["Crew", "Band", "Circle", "Kin", "Company", "Watch", "Clan"];
 
 export function bandOf(engine, sim) {
   return sim.band != null ? engine.bands.find((b) => b.id === sim.band) || null : null;
@@ -95,9 +96,7 @@ export function joinBand(engine, a, b) {
       s.band = band.id;
     }
   }
-  for (const p of engine.world.patches) {
-    if (p.claim && p.claim.band == null && (p.claim.sim === a.id || p.claim.sim === b.id)) p.claim.band = band.id;
-  }
+  campsJoinBand(engine, [a.id, b.id], band);
   for (const m of bandMembers(engine, band)) {
     if (m.goal.id === "leader" && m.id === band.leader) m.needs.purpose = Math.min(100, m.needs.purpose + 30);
   }
@@ -116,12 +115,13 @@ export function leaveBand(engine, sim, why) {
     for (const r of rest) { r.band = null; addLog(r, engine.tick, `${band.name} broke up`, 0.7); }
     engine.bands = engine.bands.filter((b) => b !== band);
     engine.emit("band", `${band.name} broke up`, sim);
+    campsBandGone(engine, band.id, rest[0] || null);
   } else electLeader(engine, band);
 }
 
-// --- claims: a band (or a loner) says a patch is theirs ---------------------------------
+// --- land: patches on a camp's land are claimed by the camp's holder ---------------------
 export function ownsClaim(sim, p) {
-  return !!p.claim && (p.claim.band != null ? sim.band === p.claim.band : p.claim.sim === sim.id);
+  return holds(sim, p.claim);
 }
 
 export function claimOwners(engine, p) {
@@ -130,98 +130,90 @@ export function claimOwners(engine, p) {
 
 // "the Salt Crew" or "Gus"
 export function claimWho(engine, p) {
-  if (!p.claim) return null;
-  if (p.claim.band != null) {
-    const b = engine.bands.find((x) => x.id === p.claim.band);
-    if (b) return b.name;
-  }
-  const s = engine.sims.find((x) => x.id === p.claim.sim);
-  return s ? s.name : "someone";
-}
-
-export function claimsOf(engine, sim) {
-  return engine.world.patches.filter((p) => ownsClaim(sim, p));
-}
-
-// Patches of mine (or my band's) that this other castaway is standing on.
-export function intrudedClaim(engine, sim, o) {
-  return engine.world.patches.find((p) => p.claim && ownsClaim(sim, p) && !ownsClaim(o, p) &&
-    Math.hypot(o.x - p.ax, o.y - p.ay) <= p.r + D(4)) || null;
+  return p.claim ? holderName(engine, p.claim) : null;
 }
 
 const awake = (s) => !(s.turn && s.turn.cur && s.turn.cur.st.type === "sleep");
 
-// Someone took from a claimed patch: owners who see it take it badly.
-export function poached(engine, sim, p, item, n) {
-  const t = engine.tick, who = claimWho(engine, p);
-  const watchers = claimOwners(engine, p).filter((o) => awake(o) && Math.hypot(o.x - sim.x, o.y - sim.y) <= CONFIG.viewRadius);
-  addLog(sim, t, `took ${n} ${item} from ${who}'s ${p.label}${watchers.length ? ` while ${watchers[0].name} watched` : ""}`, watchers.length ? 0.7 : 0.5);
+// Someone took from a camp's patch or store: holders who see it take it badly.
+// `what` is "berry thicket" or "store"; `h` the claim or the building.
+export function poached(engine, sim, h, what, item, n) {
+  const t = engine.tick, who = holderName(engine, h);
+  if (friendlyTo(engine, sim, h)) return;
+  const watchers = engine.sims.filter((o) => o.alive && holds(o, h) && awake(o) && Math.hypot(o.x - sim.x, o.y - sim.y) <= CONFIG.viewRadius);
+  addLog(sim, t, `took ${n} ${item} from ${who}'s ${what}${watchers.length ? ` while ${watchers[0].name} watched` : ""}`, watchers.length ? 0.7 : 0.5);
   for (const o of watchers) {
     feel(o, sim, -12, -10);
     o.flags.sawPoach = o.flags.sawPoach || {};
     const last = o.flags.sawPoach[sim.id] ?? -1e9;
     o.flags.sawPoach[sim.id] = t;
     if (t - last < 40) continue;
-    addLog(o, t, `saw ${sim.name} take ${item} from our ${p.label}`, 0.8);
-    if (o.turn && o.turn.cur && !["attack", "driveoff", "steal"].includes(o.turn.cur.st.type)) engine.interrupt(o, `${sim.name} is taking from our ${p.label}`);
+    addLog(o, t, `saw ${sim.name} take ${item} from our ${what}`, 0.8);
+    if (o.turn && o.turn.cur && !["attack", "driveoff", "steal"].includes(o.turn.cur.st.type)) engine.interrupt(o, `${sim.name} is taking from our ${what}`);
   }
-  if (watchers.length && t - (p.claim.lastPoachEvent ?? -1e9) > 60) {
-    p.claim.lastPoachEvent = t;
-    engine.emit("claim", `${sim.name} took ${item} from ${who}'s ${p.label} under ${watchers[0].name}'s nose`, sim);
+  if (watchers.length && t - (h.lastPoachEvent ?? -1e9) > 60) {
+    h.lastPoachEvent = t;
+    engine.emit("claim", `${sim.name} took ${item} from ${who}'s ${what} under ${watchers[0].name}'s nose`, sim);
   }
+  if (watchers.length && pactBetween(engine, sim.band, h.band)) breakPact(engine, sim, watchers[0], `${sim.name} took from their ${what}`);
 }
 
-// An owner tells an intruder to leave. They back off, or stand their ground and it's a fight.
-export function driveOff(engine, sim, o, p) {
+// How hard someone hits: strength, the best weapon, friends close by, health, and a wall.
+export function power(engine, s, defending = false) {
+  const weapon = s.inv.spear ? 3 : s.inv.club ? 2 : 0;
+  const friends = engine.sims.filter((o) => o !== s && o.alive && allied(engine, o, s) && Math.hypot(o.x - s.x, o.y - s.y) < D(15)).length;
+  return s.traits.strength + weapon + friends * 2 + s.needs.health / 25 + (defending && behindPalisade(engine, s) ? 3 : 0);
+}
+
+// I tell an outsider to leave my camp. They back off, or stand their ground and it's a fight.
+export function driveOff(engine, sim, o, camp) {
   const t = engine.tick, rng = engine.rng;
-  const allies = (s) => engine.sims.filter((x) => x !== s && x.alive && sameBand(x, s) && Math.hypot(x.x - s.x, x.y - s.y) < D(15)).length;
-  const power = (s) => s.traits.strength + (s.inv.spear ? 3 : 0) + allies(s) * 2 + s.needs.health / 25;
-  const backP = clamp(0.5 + (power(sim) + 2 - power(o)) * 0.07 - (o.traits.courage - 5) * 0.06 - (o.needs.hunger > 80 ? 0.25 : 0) + (rel(o, sim).aff > 20 ? 0.2 : 0), 0.1, 0.92);
-  const who = claimWho(engine, p);
+  const backP = clamp(0.5 + (power(engine, sim, true) + 2 - power(engine, o)) * 0.07 - (o.traits.courage - 5) * 0.06 - (o.needs.hunger > 80 ? 0.25 : 0) + (rel(o, sim).aff > 20 ? 0.2 : 0), 0.1, 0.92);
+  const where = campLabel(engine, camp, o);
   if (rng.chance(backP)) {
     o.flags.warned = o.flags.warned || {};
-    o.flags.warned[p.id] = t;
+    o.flags.warned[`c${camp.id}`] = t;
     feel(o, sim, -15, -10); feel(sim, o, -5);
-    addLog(sim, t, `drove ${o.name} off our ${p.label}`, 0.8);
-    addLog(o, t, `${sim.name} drove me off ${who}'s ${p.label}`, 0.9);
-    engine.emit("claim", `${sim.name} drove ${o.name} off ${who}'s ${p.label}`, sim);
-    if (o.turn) engine.interrupt(o, `${sim.name} drove me off the ${p.label}`);
+    addLog(sim, t, `drove ${o.name} out of ${campLabel(engine, camp, sim)}`, 0.8);
+    addLog(o, t, `${sim.name} drove me out of ${where}`, 0.9);
+    engine.emit("claim", `${sim.name} drove ${o.name} out of ${campLabel(engine, camp)}`, sim);
+    if (o.turn) engine.interrupt(o, `${sim.name} drove me out of ${where}`);
     return { left: true };
   }
-  addLog(sim, t, `${o.name} refused to leave our ${p.label}`, 0.8);
-  addLog(o, t, `refused to leave the ${p.label} when ${sim.name} told me to`, 0.85);
-  engine.emit("claim", `${o.name} refused to leave ${who}'s ${p.label}, and ${sim.name} fought for it`, sim);
+  addLog(sim, t, `${o.name} refused to leave ${campLabel(engine, camp, sim)}`, 0.8);
+  addLog(o, t, `refused to leave ${where} when ${sim.name} told me to`, 0.85);
+  engine.emit("claim", `${o.name} refused to leave ${campLabel(engine, camp)}, and ${sim.name} fought for it`, sim);
   fight(engine, sim, o, 2);
   return { left: false };
 }
 
-// A band mate's shelter counts as home.
+// Was I driven out of this camp lately?
+export function warnedOff(engine, sim, camp) {
+  return !!camp && !!sim.flags.warned && engine.tick - (sim.flags.warned[`c${camp.id}`] ?? -1e9) < CONFIG.dayTicks / 2;
+}
+
+// Home: the nearest finished shelter on my band's land.
 export function homeFor(engine, sim) {
-  if (sim.home) return sim.home;
-  if (sim.band == null) return null;
-  return engine.world.shelters.find((s) => {
-    const o = engine.sims.find((x) => x.id === s.owner);
-    return o && o.band === sim.band;
-  }) || null;
+  return shelterFor(engine, sim);
 }
 
 // --- what to offer -----------------------------------------------------------------
-const VALUE = { flint: 6, spear: 8, basket: 6, fish: 3, eggs: 3, coconuts: 3, shellfish: 2, berries: 2, mushrooms: 2, roots: 1, herbs: 3, flowers: 1, wood: 1, fibre: 1, stone: 1, toadstools: 0 };
+const VALUE = { flint: 6, spear: 8, basket: 6, axe: 6, knife: 4, net: 6, waterskin: 5, club: 4, vegetables: 2, water: 1, fish: 3, eggs: 3, coconuts: 3, shellfish: 2, berries: 2, mushrooms: 2, roots: 1, herbs: 3, flowers: 1, wood: 1, fibre: 1, stone: 1, toadstools: 0 };
 export const itemValue = (k) => VALUE[k] ?? 1;
 
 function giftItem(inv) {
   if (inv.flowers) return "flowers";
   const food = Object.keys(inv).filter((k) => inv[k] > 0 && FOOD[k] && k !== "toadstools");
   if (food.length) return food.sort((a, b) => itemValue(b) - itemValue(a))[0];
-  const any = Object.keys(inv).filter((k) => inv[k] > 0 && !TOOLS.has(k));
+  const any = Object.keys(inv).filter((k) => inv[k] > 0 && !TOOLS.has(k) && k !== "water");
   return any[0] || null;
 }
 
 // I give what I have most of, for something they have that I want.
 function tradeDeal(sim, other, needs) {
-  const mine = Object.entries(sim.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k)).sort((a, b) => b[1] - a[1]);
+  const mine = Object.entries(sim.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k) && k !== "water").sort((a, b) => b[1] - a[1]);
   if (!mine.length) return null;
-  const theirs = Object.entries(other.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k) && !sim.inv[k]);
+  const theirs = Object.entries(other.inv).filter(([k, v]) => v > 0 && !TOOLS.has(k) && k !== "water" && !sim.inv[k]);
   if (!theirs.length) return null;
   const want = (k) => itemValue(k) + (FOOD[k] && k !== "toadstools" ? needs.hunger / 25 : 0) + (k === "flint" && sim.goal.id === "hoarder" ? 5 : 0);
   theirs.sort((a, b) => want(b[0]) - want(a[0]));
@@ -315,21 +307,28 @@ export function socialOptions(sim, engine, ctx, opt) {
           { target: o.id }));
       }
 
-      const busy = o.turn && o.turn.cur && ["craft", "gather"].includes(o.turn.cur.st.type);
+      // Two bands agree to share land and stand together.
+      if (sim.band != null && o.band != null && !mate && !pactBetween(engine, sim.band, o.band) && r.aff >= 0 && engine.tick - (r.lastOffer ?? -1e9) > CONFIG.dayTicks / 4) {
+        const mine = bandOf(engine, sim), theirs = bandOf(engine, o);
+        out.push(opt("pact", `pact-${nm}`, `propose a pact between ${mine.name} and ${theirs.name} (share land, stand together)`, 2,
+          0.15 + contested(engine, sim) * 0.6 + (g === "leader" ? 0.8 : 0) + (g === "protector" || g === "trader" ? 0.3 : 0) + Math.max(0, r.aff) / 50 + (mine.leader === sim.id ? 0.3 : 0),
+          { target: o.id }));
+      }
+
+      const busy = o.turn && o.turn.cur && ["craft", "gather", "build"].includes(o.turn.cur.st.type);
       if (busy) {
-        const what = o.turn.cur.st.type === "craft" ? "with their building" : "gather";
+        const what = o.turn.cur.st.type === "gather" ? "gather" : "with their building";
         out.push(opt("help", `help-${nm}`, `help ${o.name} ${what}`, 2,
           0.3 + like + (mate ? 0.5 : 0) + (g === "protector" ? 0.4 : 0) + tr.generosity * 0.03,
           { target: o.id }, (c) => { c.needs.social = Math.min(100, c.needs.social + 10); }));
       }
     }
 
-    const claimed = !mate ? intrudedClaim(engine, sim, o) : null;
-    if (claimed && !asleep) {
-      const our = sim.band != null ? "our" : "my";
-      out.push(opt("driveoff", `drive-off-${nm}`, `drive ${o.name} off ${our} ${patchLabel(claimed, sim)}`, 2,
-        0.5 + tr.courage * 0.05 + tr.temper * 0.04 + (FOOD[claimed.item] ? 0.4 : 0) + (g === "protector" || g === "leader" || g === "hoarder" ? 0.3 : 0) - Math.max(0, like) * 1.2,
-        { target: o.id, patch: claimed.id }));
+    const camp = intruding(engine, sim, o);
+    if (camp && !asleep) {
+      out.push(opt("driveoff", `drive-off-${nm}`, `drive ${o.name} out of ${campLabel(engine, camp, sim)}`, 2,
+        0.6 + tr.courage * 0.05 + tr.temper * 0.04 + (g === "protector" || g === "leader" || g === "hoarder" ? 0.3 : 0) - Math.max(0, like) * 1.2,
+        { target: o.id, camp: camp.id }));
     }
 
     if (!mate) {
@@ -340,7 +339,7 @@ export function socialOptions(sim, engine, ctx, opt) {
           { target: o.id, item: loot }));
       }
       // Fights need a grudge, or a very short fuse.
-      if (r.aff < -15 || r.trust < 20 || (tr.temper >= 8 && r.aff <= 5)) out.push(opt("attack", `attack-${nm}`, `attack ${o.name}${ctx.inv.spear ? " with my spear" : ""}`, 3,
+      if (r.aff < -15 || r.trust < 20 || (tr.temper >= 8 && r.aff <= 5)) out.push(opt("attack", `attack-${nm}`, `attack ${o.name}${ctx.inv.spear ? " with my spear" : ctx.inv.club ? " with my club" : ""}`, 3,
         -0.6 + tr.temper * 0.08 + tr.courage * 0.03 + (r.aff < -40 ? 0.9 : 0) + (r.trust < 20 ? 0.3 : 0) - (asleep ? 0.2 : 0) - Math.max(0, like),
         { target: o.id }));
     }
@@ -349,15 +348,15 @@ export function socialOptions(sim, engine, ctx, opt) {
   // Walk over to someone in sight (one or two, people I like or need first).
   const far = others.filter((x) => x.d > CONFIG.talkRange)
     .map((x) => {
-      const intruding = intrudedClaim(engine, sim, x.o);
-      return { ...x, intruding, s: lonely + (g === "leader" || g === "trader" ? 0.3 : 0) + rel(sim, x.o).aff / 80 - x.d / 80 + (intruding ? 1 + tr.courage * 0.05 : 0) };
+      const inCamp = intruding(engine, sim, x.o);
+      return { ...x, inCamp, s: lonely + (g === "leader" || g === "trader" ? 0.3 : 0) + rel(sim, x.o).aff / 80 - x.d / 80 + (inCamp ? 1 + tr.courage * 0.05 : 0) };
     })
     .sort((a, b) => b.s - a.s)
     .slice(0, 2);
-  for (const { o, d, s, intruding } of far) {
+  for (const { o, d, s, inCamp } of far) {
     const cost = Math.max(1, Math.ceil(d / CONFIG.pxPerPoint));
     if (cost > ctx.left) continue;
-    const why = intruding ? `, who is at ${sim.band != null ? "our" : "my"} ${patchLabel(intruding, sim)}` : "";
+    const why = inCamp ? `, who is in ${campLabel(engine, inCamp, sim)}` : "";
     out.push(opt("approach", `go-to-${o.name.toLowerCase()}`, `walk over to ${o.name}${why}, ${Math.round(d)} px ${dirName(o.x - ctx.x, o.y - ctx.y)} (${relWords(sim, o)})`, cost,
       0.1 + s, { target: o.id }, (c) => { c.x = o.x; c.y = o.y; }));
   }
@@ -371,7 +370,7 @@ export function contested(engine, sim) {
     const p = engine.world.patches[m.id];
     if (p.kind === "water") continue;
     all++;
-    if (p.claim && !ownsClaim(sim, p)) theirs++;
+    if (p.claim && !friendlyTo(engine, sim, p.claim)) theirs++;
   }
   const driven = sim.flags.warned && Object.values(sim.flags.warned).some((t) => engine.tick - t < CONFIG.dayTicks) ? 0.5 : 0;
   return Math.min(1, (all ? (theirs / all) * 2 : 0) + driven);
@@ -380,11 +379,11 @@ export function contested(engine, sim) {
 // --- fights --------------------------------------------------------------------------
 export function fight(engine, attacker, defender, bonus = 0) {
   const rng = engine.rng, t = engine.tick;
-  const allies = (s) => engine.sims.filter((o) => o !== s && o.alive && sameBand(o, s) && Math.hypot(o.x - s.x, o.y - s.y) < D(15)).length;
-  const power = (s, def) => s.traits.strength + (s.inv.spear ? 3 : 0) + allies(s) * 2 + s.needs.health / 25 + (def && s.turn && s.turn.cur && s.turn.cur.st.type === "sleep" ? -4 : 0) + rng.range(0, 6);
-  const pa = power(attacker, false) + bonus, pd = power(defender, true);
+  const asleep = (s) => s.turn && s.turn.cur && s.turn.cur.st.type === "sleep";
+  const pa = power(engine, attacker) + bonus + rng.range(0, 6);
+  const pd = power(engine, defender, true) - (asleep(defender) ? 4 : 0) + rng.range(0, 6);
   const [win, lose] = pa >= pd ? [attacker, defender] : [defender, attacker];
-  const dmg = 12 + rng.range(0, 14) + (win.inv.spear ? 10 : 0);
+  const dmg = 12 + rng.range(0, 14) + (win.inv.spear ? 10 : win.inv.club ? 6 : 0);
   lose.needs.health -= dmg;
   win.needs.health -= rng.range(0, 6);
   lose.lastHarm = `a fight with ${win.name}`;
@@ -394,6 +393,7 @@ export function fight(engine, attacker, defender, bonus = 0) {
   addLog(attacker, t, `attacked ${defender.name} and ${win === attacker ? "won" : "lost"}`, 0.95);
   addLog(defender, t, `${attacker.name} attacked me; I ${win === defender ? "fought them off" : "was beaten"}`, 1);
   if (sameBand(attacker, defender)) leaveBand(engine, defender, `${attacker.name} attacked me`);
+  else if (pactBetween(engine, attacker.band, defender.band)) breakPact(engine, attacker, defender, `${attacker.name} attacked ${defender.name}`);
 
   let loot = null;
   if (win === attacker) {
@@ -423,7 +423,7 @@ export function steal(engine, thief, victim, item) {
   const t = engine.tick, rng = engine.rng;
   if (!victim.inv[item]) return { ok: false, why: `${victim.name} no longer had any ${item}` };
   const asleep = victim.turn && victim.turn.cur && victim.turn.cur.st.type === "sleep";
-  const caughtP = clamp((asleep ? 0.05 : 0.35) + victim.traits.wits * (asleep ? 0.02 : 0.05) - thief.traits.agility * 0.03, 0.03, 0.9);
+  const caughtP = clamp((asleep ? 0.05 : 0.35) + victim.traits.wits * (asleep ? 0.02 : 0.05) - thief.traits.agility * 0.03 + (behindPalisade(engine, victim) ? 0.25 : 0), 0.03, 0.9);
   const n = Math.min(victim.inv[item], item === "flint" || TOOLS.has(item) ? 1 : 2);
   victim.inv[item] -= n; if (!victim.inv[item]) delete victim.inv[item];
   thief.inv[item] = (thief.inv[item] || 0) + n;
@@ -433,6 +433,7 @@ export function steal(engine, thief, victim, item) {
     feel(victim, thief, -45, -50);
     addLog(victim, t, `caught ${thief.name} stealing my ${item}`, 0.95);
     engine.emit("theft", `${victim.name} caught ${thief.name} stealing ${item}`, thief);
+    if (pactBetween(engine, thief.band, victim.band)) breakPact(engine, thief, victim, `${thief.name} stole from ${victim.name}`);
     if (asleep) engine.interrupt(victim, `woke up: ${thief.name} was stealing from me`);
   } else {
     victim.flags.missing = { item, tick: t };

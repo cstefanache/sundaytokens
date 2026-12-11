@@ -159,7 +159,7 @@ export function generateWorld(seed, N = CONFIG.size) {
 
   const world = {
     seed, N, height: H, terrain, at, isSea,
-    patches: [], fires: [], shelters: [], bodies: [],
+    patches: [], fires: [], buildings: [], bodies: [],
     spring, pond, river, beaches: [],
   };
 
@@ -227,6 +227,7 @@ function placePatches(world, rng) {
   };
 
   for (const [kind, def] of Object.entries(RES)) {
+    if (!def.count) continue;
     const want = def.fixedCount ? def.count : Math.max(1, Math.round(def.count * area));
     let placed = 0;
     for (let tries = 0; tries < 6000 && placed < want; tries++) {

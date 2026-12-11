@@ -1,7 +1,7 @@
 // Pixel-art canvas: terrain bitmap, resource overlay, sims, night tint, camera and minimap.
 
 import { CONFIG, D } from "./config.js";
-import { RES, TERRAIN_COLOR, T } from "./data.js";
+import { RES, BUILDINGS, TERRAIN_COLOR, T } from "./data.js";
 
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24];
 
@@ -121,26 +121,40 @@ export class Renderer {
       g.fillStyle = p.poisonous ? "#c9b6ff" : def.color;
       for (let i = 0; i < show; i++) g.fillRect(p.dots[i][0], p.dots[i][1], 1, 1);
     }
-    // Claimed patches carry a small flag in the colour of the claimant (the band's leader).
-    for (const p of w.patches) {
-      if (!p.claim) continue;
-      const band = p.claim.band != null ? this.engine.bands.find((b) => b.id === p.claim.band) : null;
-      const owner = this.engine.sims.find((s) => s.id === (band && band.leader != null ? band.leader : p.claim.sim));
-      const fx = p.x + p.r + 1, fy = p.y - p.r;
+    // Camps: their land faintly tinted, a dashed border and a flag at the centre, in the
+    // colour of whoever holds them (the band's leader).
+    const colour = (h) => {
+      const band = h.band != null ? this.engine.bands.find((b) => b.id === h.band) : null;
+      const owner = this.engine.sims.find((s) => s.id === (band && band.leader != null ? band.leader : h.sim));
+      return owner ? owner.colors.body : "#d8d2c4";
+    };
+    for (const c of this.engine.camps) {
+      const col = colour(c);
+      g.fillStyle = col;
+      g.globalAlpha = 0.16;
+      const R = Math.ceil(c.r);
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        if (dx * dx + dy * dy > c.r * c.r || w.isSea(w.at(c.x + dx, c.y + dy))) continue;
+        g.fillRect(c.x + dx, c.y + dy, 1, 1);
+      }
+      g.globalAlpha = 0.9;
+      const steps = Math.max(24, Math.round(c.r * 2 * Math.PI));
+      let last = "";
+      for (let i = 0; i < steps; i++) {
+        if (i % 3 === 2) continue;
+        const a = (i / steps) * Math.PI * 2;
+        const x = Math.round(c.x + Math.cos(a) * c.r), y = Math.round(c.y + Math.sin(a) * c.r);
+        if (`${x},${y}` === last || w.isSea(w.at(x, y))) continue;
+        last = `${x},${y}`;
+        g.fillRect(x, y, 1, 1);
+      }
+      g.globalAlpha = 1;
       g.fillStyle = "#3a2a18";
-      g.fillRect(fx, fy, 1, 4);
-      g.fillStyle = owner ? owner.colors.body : "#ffffff";
-      g.fillRect(fx + 1, fy, 2, 2);
+      g.fillRect(c.x, c.y - 4, 1, 5);
+      g.fillStyle = col;
+      g.fillRect(c.x + 1, c.y - 4, 2, 2);
     }
-    for (const s of w.shelters) {
-      g.fillStyle = "#5a3b1c";
-      g.fillRect(s.x - 3, s.y - 2, 7, 3);
-      g.fillStyle = "#8a6a3a";
-      g.fillRect(s.x - 2, s.y - 3, 5, 1);
-      g.fillRect(s.x - 1, s.y - 4, 3, 1);
-      g.fillStyle = "#1c120a";
-      g.fillRect(s.x, s.y - 1, 1, 2);
-    }
+    for (const b of w.buildings) this.drawBuilding(g, b, colour);
     for (const b of w.bodies) {
       g.fillStyle = "#d8d2c4";
       g.fillRect(Math.round(b.x) - 1, Math.round(b.y), 3, 1);
@@ -148,6 +162,54 @@ export class Renderer {
       g.fillRect(Math.round(b.x), Math.round(b.y) - 2, 1, 2);
     }
     this.overlayDirty = false;
+  }
+
+  drawBuilding(g, b, colour) {
+    const { x, y } = b;
+    const px = (c, dx, dy, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x + dx, y + dy, w, h); };
+    if (!b.done) {
+      // A marked-out site: corner stakes, and a pile that grows with what has been brought.
+      const col = b.ruined ? "#4a4438" : "#b8ab90";
+      for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 1], [2, 1]]) px(col, dx, dy);
+      const need = Object.values(BUILDINGS[b.kind].needs).reduce((a, v) => a + v, 0);
+      const got = Object.values(b.got).reduce((a, v) => a + v, 0);
+      const pile = Math.round((got / need) * 3);
+      if (pile) px("#7a5530", -1, 0, pile, 1);
+      return;
+    }
+    switch (b.kind) {
+      case "shelter":
+        px("#5a3b1c", -3, -2, 7, 3); px("#8a6a3a", -2, -3, 5, 1); px("#8a6a3a", -1, -4, 3, 1); px("#1c120a", 0, -1, 1, 2);
+        break;
+      case "store":
+        px("#7a5530", -2, -2, 4, 3); px("#a07a48", -2, -3, 4, 1); px("#3a2a18", -1, -1, 2, 1);
+        break;
+      case "rack":
+        px("#5a3b1c", -2, -2, 1, 3); px("#5a3b1c", 2, -2, 1, 3); px("#8a6a3a", -2, -3, 5, 1); px("#c0503a", -1, -2); px("#c0503a", 1, -2);
+        break;
+      case "palisade": {
+        const camp = this.engine.camps.find((c) => c.id === b.camp);
+        const r = Math.max(4, Math.round(D(10, 4)));
+        const cx = camp ? camp.x : x, cy = camp ? camp.y : y;
+        const steps = Math.round(r * 2 * Math.PI);
+        for (let i = 0; i < steps; i++) {
+          if (i % 9 === 0) continue; // gaps for gates
+          const a = (i / steps) * Math.PI * 2;
+          g.fillStyle = i % 2 ? "#6b4524" : "#8a6a3a";
+          g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1);
+        }
+        break;
+      }
+      case "watchtower":
+        px("#5a3b1c", -1, -5, 1, 6); px("#5a3b1c", 1, -5, 1, 6); px("#8a6a3a", -2, -6, 5, 1); px("#8a6a3a", -1, -3, 3, 1);
+        break;
+      case "totem":
+        px("#8a6a3a", 0, -5, 1, 6); px(colour(b), -1, -5, 3, 1); px("#ffd84a", 0, -3);
+        break;
+      case "garden":
+        px("#6b4524", -3, 2, 7, 1);
+        break;
+    }
   }
 
   nightAmount() {

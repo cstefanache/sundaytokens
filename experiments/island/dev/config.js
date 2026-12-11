@@ -45,10 +45,17 @@ export const CONFIG = {
   eatFrom: 15,          // hunger at which eating is offered
 
   // scarcity: food is meant to run short, so castaways compete for it
-  regenScale: 0.065,      // patches regrow at this share of their natural speed (RES regen)
+  regenScale: 0.065,    // food patches regrow at this share of their natural speed (RES regen)
+  materialRegenScale: 0.3, // wood, vines, herbs and flowers regrow faster than food
   fallowTicks: 120,     // a patch picked bare rests this long before it starts to regrow
-  claimsPerBand: 2,     // patches a band (or a loner) can claim at once
-  claimLapseDays: 2,    // a claim that none of its owners visits for this long lapses
+
+
+  // camps and buildings
+  campsPerBand: 2,      // camps a band can hold (a loner holds one)
+  campLapseDays: 3,     // a camp that none of its holders visits for this long is abandoned
+  campBaseR: 18,        // a new camp's land: this radius, on the 512 map (scaled like other distances)
+  campMaxR: 40,         // how far it can grow as buildings are finished
+  gardenGrowth: 0.035,  // vegetables a finished garden grows per tick (about 8 a day)
 
   // social life
   social: true,         // offer social actions (talk, trade, ally, steal, attack…)

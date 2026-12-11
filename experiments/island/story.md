@@ -128,11 +128,11 @@ thicket, 35 px north".
 | Water | Spring, stream | Unlimited, but only in 2–3 places. Conflict hotspots |
 | | Rain puddles | Temporary |
 | | Seawater | Quenches thirst, hurts health. A trap for low wits |
-| Food, plentiful | Berries | The most common food, and the first to be claimed |
+| Food, plentiful | Berries | The most common food, and the first to end up inside a camp |
 | | Roots, grass seeds | Low nutrition |
 | Food, slow | Coconuts | Beach only |
 | | Shellfish | Low tide only |
-| Food, scarce | Fish | Needs a spear |
+| Food, scarce | Fish | Needs a spear or a fishing net |
 | | Rabbits | Move around |
 | | Bird eggs | Cliffs, with a fall risk |
 | | Mushrooms | Some are poisonous; wits help |
@@ -141,11 +141,13 @@ thicket, 35 px north".
 | | Fibre/vines | Regrows |
 | | Flint | Rare, 1–2 outcrops. A status resource |
 | Special | Flowers, herbs | Heal. Flowers raise affinity when given as gifts |
+| Grown | Vegetables | Only from a garden a band builds in its camp |
 | | Shipwreck crate | Washes up once with a knife |
 
-**Scarcity.** Each patch regrows at 6.5% of its natural rate (`regenScale`), and a patch
-picked bare rests half a day before it starts again (`fallowTicks`). Fresh water stays
-unlimited. Headless runs with the need-based stub decider, 10 castaways and 10 days on
+**Scarcity.** Each food patch regrows at 6.5% of its natural rate (`regenScale`), and a
+patch picked bare rests half a day before it starts again (`fallowTicks`). Wood, vines,
+herbs and flowers regrow at 30% (`materialRegenScale`), so there is enough to build with.
+Fresh water stays unlimited. Headless runs with the need-based stub decider, 10 castaways and 10 days on
 three islands:
 
 | Regrowth | Survived 10 days | Starved | Fights | Food left |
@@ -160,12 +162,35 @@ At the old rate food never ran low and there was nothing to fight over. With slo
 regrowth, starvation followed the claims: no band member starved, only loners kept off the
 claimed patches. So starving castaways now stop caring whose food it is, and the more of the
 island they find claimed, the harder they push to join a band (and bands to take them in).
+These runs were made when bands claimed single patches; with camps (below) the same setup
+kept 23 of 30 alive over 10 days, 4 of the 7 deaths from poisonous toadstools.
 
-**Crafting** has four recipes:
-- spear = wood + flint (fishing, hunting, fighting)
-- basket = fibre (doubles how much a sim can carry)
-- fire = wood + flint (cooks food, gives warmth)
-- shelter = wood + fibre, built at a place (better sleep, a home base, shareable with allies)
+**Crafting.** A castaway makes these alone, in one go:
+
+| Item | Uses | Does |
+|---|---|---|
+| Spear | wood, flint | Fishing; the best weapon (+3 in a fight) |
+| Fishing net | 4 fibre | Fishing, and one more fish a catch |
+| Basket | 3 fibre | Carry 6 more |
+| Stone axe | wood, stone, fibre | 2 more wood a gather, and building work goes 1.5× faster |
+| Stone knife | 2 stone | One more fibre, roots or herbs a gather |
+| Waterskin | 2 fibre, a coconut | Fill it at fresh water: 3 drinks to take along |
+| Club | 2 wood | A cheaper weapon (+2) |
+| Campfire | 3 wood, holding flint | Cooks food (twice the meal) and keeps people warm, for a while |
+
+A castaway won't spend on a tool what one of their camp's building sites is waiting for.
+
+**Camp buildings** are built together, inside a camp (see *Camps* below):
+
+| Building | Needs | Work | Does |
+|---|---|---|---|
+| Shelter | 6 wood, 2 fibre, 2 stone | 8 | A home: warmer, better sleep. One for every three members |
+| Store | 4 wood, 2 fibre | 6 | Holds the band's food and materials |
+| Drying rack | 3 wood, 2 fibre | 4 | Smokes food like a fire that never goes out |
+| Garden | 3 roots, 2 wood | 6 | Grows about 8 vegetables a day |
+| Palisade | 10 wood, 3 fibre | 12 | A wall: +3 to defenders inside, thieves are caught more often |
+| Watchtower | 6 wood, 3 stone, 2 fibre | 8 | Spots outsiders anywhere on the camp's land and warns the band |
+| Totem | 2 wood, 2 stone | 3 | Marks the land: the camp grows the most |
 
 **Movement** costs 1 point per 3 px, times a terrain factor (sand and grass ×1,
 forest ×1.5, rocks and swamp ×2). Crossing the island takes most of a budget. Sims see **20 px**
@@ -212,35 +237,50 @@ away but in sight gets a *walk over to* option.
 | Give | 1 | Hands over one item. Flowers count most, food counts more to someone hungry |
 | Trade | 1 | An offer of one item for another, proposed only when it's a clear gain |
 | Alliance | 2 | An offer to form a band, or to join the asker's band. The member the others like most leads it |
+| Pact | 2 | An offer from one band to another: they share land and count as allies in a fight |
 | Help | 2 | Joins someone's gathering or building and speeds it up |
 | Steal | 2 | Takes an item, best from a sleeper. Whether they notice depends on their wits |
-| Claim, guard | 2, up to 6 | See *Claims* below |
-| Drive off | 2 | Tells an outsider to leave a claimed patch; they back off or it's a fight |
-| Attack | 3 | Only with a grudge or a very short temper. Code decides it from strength, a spear, health, nearby band mates and dice. Witnesses remember it |
+| Set up camp | 3 | See *Camps* below |
+| Start, build | 2, up to 6 | Mark out a building site in the camp; bring materials, then labour |
+| Store | 1–2 | Put things in the camp's store, eat from it, or take from someone else's |
+| Drive off | 2 | Tells an outsider to leave the camp; they back off or it's a fight |
+| Attack | 3 | Only with a grudge or a very short temper. Code decides it from strength, a weapon, health, allies nearby, a palisade and dice. Witnesses remember it |
 
-**Offers wait for an answer.** Trades and alliances go to the other sim as a small menu
+**Offers wait for an answer.** Trades, alliances and pacts go to the other sim as a small menu
 of its own (*accept*, *refuse*, sometimes *attack*), answered by the model with the
 other sim's own memories and feelings. The asker waits a few ticks for the reply.
 
-**Claims.** Standing at a food, wood, fibre or flint patch, a castaway can *claim* it, for
-their band or for themselves (two claims each). The patch gets a small flag in the
-claimant's colour, prompts and menus show whose it is ("the coconut palms (the Salt
-Camp's)"), and a claim lapses when none of its owners comes back for two days. Owners get
-two more options:
+**Camps.** A castaway standing on unclaimed land can *set up camp*, for their band or for
+themselves. A band holds up to two camps, a loner one. Everything within the camp's
+radius is theirs. On the 128 map that is 9 px at first, growing as buildings are finished
+(a totem the most) up to 20 px. The land is tinted in the colour of the band's leader,
+with a dashed border and a flag in the middle. Patches on it show as theirs in prompts
+and menus ("the berry thicket (the Salt Crew's)"). A camp nobody comes back to for three
+days is abandoned. Its finished buildings stay, and whoever sets up camp over them takes
+them over.
 
-- **Guard** stays at the patch for a few points, and scores high when an outsider is close.
-- **Drive off** an outsider standing on the patch. Code settles it: they back off (more
-  likely if the owner is stronger, has band mates near or the outsider is timid), or
-  they refuse and it's a fight, with a home-turf bonus for the owner. Someone driven off
-  avoids that patch for half a day, unless they're starving.
+- **Building** is shared work. Someone of the band marks out a site (one at a time per
+  camp). Anyone of the band can then bring materials, from their hands or from the camp's
+  store, and once everything is there, put in labour until the work is done. Gathering
+  scores higher for what a site is waiting for.
+- **The store** keeps what members put in: everything but tools, keeping 2 food to eat on
+  the way. Members eat from it when hungry. An outsider can take from it, which goes down
+  like taking from the camp's land.
+- **Drive off** an outsider inside the camp. Code settles it: they back off (more likely
+  if the owner is stronger, has allies near, stands behind a palisade, or the outsider is
+  timid), or they refuse and it's a fight, with a home-turf bonus for the owner. Someone
+  driven off avoids that camp's food for half a day, unless they're starving.
 
-Taking from someone else's claim works, but owners who see it lose trust in the taker
-and drop what they were doing, and the event feed reports it. A loner's claims pass to
-the band they join.
+Taking food or materials from someone else's land works, but owners who see it lose trust
+in the taker and drop what they were doing, and the event feed reports it. A loner's camp
+passes to the band they join; a band that breaks up leaves its camp to the last member.
 
-**Bands** share shelters, so a band mate's shelter counts as home. Members don't steal
-from or attack each other, and a member who falls out with the leader walks away at
-night.
+**Bands** share their camps, buildings and shelters. Members don't steal from or attack
+each other, and a member who falls out with the leader walks away at night.
+
+**Pacts** join two bands without merging them. Members of both can gather on each other's
+land without being driven off, and count as allies in a fight. A pact
+breaks when one side attacks or is caught stealing from the other.
 
 **Spoken lines.** Talking, giving, trading, proposing, helping, attacking and answering
 an offer come with one short line from the model, shown as a speech bubble and kept in
@@ -314,7 +354,7 @@ need stay, and anything cut is shown in the inspector.
   strung together. Chapters are not cut by the two-day history: they are the one record
   of the whole island, saved with it, and rewritten if the page closed mid-chapter.
   **Download** gives the story as Markdown.
-- **Event feed:** alliances, claims, fights, deaths, castaways, discovered lies. Click an event to jump to it.
+- **Event feed:** alliances and pacts, camps and buildings, fights over land, deaths, castaways, discovered lies. Click an event to jump to it.
 - **Inspector tabs:**
   - **Decisions:** every menu with its probabilities and any interrupt
   - **Memory:** raw log next to consolidated memory
@@ -330,7 +370,7 @@ The island is saved in `localStorage` every 10 seconds and when the page is hidd
 closed. Opening the page again without a seed in the URL resumes it.
 
 - The terrain and the resource layout come back from the seed. The save holds what changed:
-  amounts left, fires, shelters, bodies and bands.
+  amounts left, fires, camps, buildings and their stores, gardens, bodies, bands and pacts.
 - Every castaway is saved whole: needs, inventory, remembered places, relationships, diary,
   lessons, opinions and logs. Only plans in progress are dropped, so each castaway starts a
   fresh turn.

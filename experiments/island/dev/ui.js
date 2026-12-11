@@ -1,12 +1,13 @@
 // HUD, side panel (sim list, inspector, events, legend), input and minimap clicks.
 
 import { CONFIG } from "./config.js";
-import { RES, RECIPES, itemName, TRAITS, TERRAIN_NAME } from "./data.js";
+import { RES, RECIPES, BUILDINGS, itemName, TRAITS, TERRAIN_NAME } from "./data.js";
 import { needWords, computeBudget, ageWords } from "./sim.js";
 import { clock } from "./prompt.js";
 import { patchLabel } from "./actions.js";
 import { randomSeed } from "./rng.js";
-import { relWords, bandOf } from "./social.js";
+import { relWords, bandOf, homeFor } from "./social.js";
+import { campsOf, campLabel } from "./camps.js";
 import { clearSave } from "./save.js";
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -441,7 +442,7 @@ export class UI {
     const band = bandOf(this.e, sim);
     const bandTxt = band ? ` · ${band.leader === sim.id ? "leads" : "in"} <b>${esc(band.name)}</b>` : "";
     const said = sim.speech ? `<p class="said">“${esc(sim.speech.text)}”</p>` : "";
-    root.querySelector(".inv").innerHTML = `<span class="lbl">carrying</span> ${inv.length ? inv.join(", ") : "nothing"}${sim.home ? " · has a shelter" : ""}${bandTxt}${said}`;
+    root.querySelector(".inv").innerHTML = `<span class="lbl">carrying</span> ${inv.length ? inv.join(", ") : "nothing"}${campsOf(this.e, sim).length ? ` · ${campLabel(this.e, campsOf(this.e, sim)[0], sim)}${homeFor(this.e, sim) ? " with a shelter" : ""}` : homeFor(this.e, sim) ? " · has a shelter" : ""}${bandTxt}${said}`;
 
     const tr = sim.turn;
     let plan = "";
@@ -562,13 +563,16 @@ export class UI {
 
   renderLegend() {
     const rows = Object.entries(RES).map(([k, d]) =>
-      `<li><i style="background:${d.color}"></i>${esc(d.label)} <small>${d.cost} pts → ${d.yield} ${esc(d.item)}${d.regen ? `, regrows in ${d.regen} ticks` : ", never regrows"}${d.needs ? `, needs a ${d.needs}` : ""}</small></li>`).join("");
+      `<li><i style="background:${d.color}"></i>${esc(d.label)} <small>${d.cost} pts → ${d.yield} ${esc(d.item)}${k === "garden" ? `, grows about ${Math.round(CONFIG.gardenGrowth * CONFIG.dayTicks)} a day, only in a camp's garden` : d.regen ? `, regrows in ${d.regen} ticks` : ", never regrows"}${d.needs ? `, needs a ${d.needs.join(" or ")}` : ""}</small></li>`).join("");
     const recipes = Object.values(RECIPES).map((r) =>
-      `<li>${esc(r.label)} <small>${Object.entries(r.needs).map(([k, v]) => `${v} ${k}`).join(" + ")}${r.requires ? ` (holding ${r.requires})` : ""}, ${r.cost} pts</small></li>`).join("");
+      `<li>${esc(r.label)} <small>${Object.entries(r.needs).map(([k, v]) => `${v} ${k}`).join(" + ")}${r.requires ? ` (holding ${r.requires})` : ""}, ${r.cost} pts${r.what ? `: ${esc(r.what)}` : ""}</small></li>`).join("");
+    const buildings = Object.values(BUILDINGS).map((b) =>
+      `<li>${esc(b.label)} <small>${Object.entries(b.needs).map(([k, v]) => `${v} ${k}`).join(" + ")}, ${b.work} work: ${esc(b.what)}</small></li>`).join("");
     $("#tab-island").innerHTML = `
       <p class="hint">Seed <b>${esc(this.e.world.seed)}</b>. The seed is in the URL, so a link brings back the same island.</p>
       <h4>Resources</h4><ul class="legend"><li><i style="background:#4ec3ff"></i>fresh water <small>spring, pond, stream: 1 pt to drink</small></li>${rows}<li><i style="background:#c9b6ff"></i>toadstools <small>look like mushrooms to most</small></li></ul>
       <h4>Crafting</h4><ul class="legend">${recipes}</ul>
+      <h4>Camp buildings</h4><p class="hint">Built together inside a camp: anyone of the band brings materials (from their hands or the camp's store), then labour. Each finished one makes the camp's land bigger.</p><ul class="legend">${buildings}</ul>
       <h4>Keys</h4><p class="hint">drag pan · wheel zoom · space pause · f follow · esc deselect</p>`;
   }
 }

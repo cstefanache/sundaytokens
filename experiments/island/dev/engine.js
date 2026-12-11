@@ -6,12 +6,13 @@
 // longer than CONFIG.maxWaitTicks, the world clock stalls until it gets its answer.
 
 import { CONFIG, D } from "./config.js";
-import { RES, FOOD, RECIPES, itemName, T } from "./data.js";
+import { RES, FOOD, RECIPES, BUILDINGS, TOOL_BONUS, itemName, T } from "./data.js";
 import { createSim, computeBudget, remember, addLog, capacity, carried } from "./sim.js";
-import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabel } from "./actions.js";
+import { buildMenu, followUps, applyOption, newPlanCtx, exploredIndex, patchLabel, toolBonus } from "./actions.js";
 import { buildPrompt, buildReplyPrompt } from "./prompt.js";
 import { alongPath, dijkstra, pathTo } from "./path.js";
-import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue, ownsClaim, claimOwners, claimWho, claimsOf, intrudedClaim, poached, driveOff, contested } from "./social.js";
+import { rel, feel, fight, steal, joinBand, leaveBand, bandOf, sameBand, homeFor, itemValue, ownsClaim, claimOwners, claimWho, poached, driveOff, contested } from "./social.js";
+import { holds, allied, intruding, campAt, campLabel, canFoundCamp, foundCamp, lapseCamps, refreshLand, holderName, startSite, work, missing, missingWords, storeOf, depositable, makePact, pactBetween, holders } from "./camps.js";
 import { speak, consolidate, whisper, ask, chronicle } from "./mind.js";
 import { nearFresh, nearSea, isPassable } from "./world.js";
 import { makeRng } from "./rng.js";
@@ -36,6 +37,10 @@ export class Engine {
     this.nextBandId = 1;
     this.nextOfferId = 1;
     this.story = [];           // { day, text, by: "model" | "notes" }, one chapter per day
+    this.camps = [];           // { id, band, sim, x, y, r, founded, seen }
+    this.pacts = [];           // { a, b, tick }: two band ids
+    this.nextCampId = 1;
+    this.nextBuildingId = 1;
     this.onStory = null;
   }
 
@@ -138,14 +143,8 @@ export class Engine {
     const keep = (list) => { let i = 0; while (i < list.length && list[i].tick < from) i++; if (i) list.splice(0, i); };
     keep(this.events);
     for (const s of this.sims) { keep(s.decisions); keep(s.log); keep(s.said); keep(s.chat); }
-    // Claims lapse when their owners are gone or haven't been back for a while.
-    for (const p of this.world.patches) {
-      if (!p.claim) continue;
-      const owners = claimOwners(this, p);
-      if (owners.length && this.tick - p.claim.seen <= CONFIG.claimLapseDays * CONFIG.dayTicks) continue;
-      if (owners.length) this.emit("claim", `${claimWho(this, p)} let go of the ${p.label}`, owners[0]);
-      p.claim = null;
-    }
+    // Camps lapse when their holders are gone or haven't been back for a while.
+    lapseCamps(this);
   }
 
   step() {
@@ -156,9 +155,12 @@ export class Engine {
     this.tickStamps.push(performance.now());
     const w = this.world;
     // Regrowth is slow, and a patch picked bare rests before it starts again.
+    // Gardens grow at their own pace.
     for (const p of w.patches) {
-      if (p.regen && p.amount < p.max && !(p.fallow > this.tick)) p.amount = Math.min(p.max, p.amount + p.regen * CONFIG.regenScale);
+      const grow = p.growth != null ? p.growth : p.regen * (FOOD[p.item] ? CONFIG.regenScale : CONFIG.materialRegenScale);
+      if (grow && p.amount < p.max && !(p.fallow > this.tick)) p.amount = Math.min(p.max, p.amount + grow);
     }
+    if (this.tick % 5 === 0) this.watch();
     for (const f of w.fires) if (f.ticks > 0) f.ticks--;
     w.fires = w.fires.filter((f) => f.ticks > 0);
     for (const sim of this.sims) {
@@ -224,8 +226,9 @@ export class Engine {
       const reach = (p.kind === "water" ? 2 * R : R) + p.r;
       if (Math.abs(p.x - sim.x) > reach || Math.abs(p.y - sim.y) > reach) continue;
       if (Math.hypot(p.x - sim.x, p.y - sim.y) <= reach) remember(sim, p, this.tick, this);
-      if (p.claim && ownsClaim(sim, p) && Math.hypot(p.ax - sim.x, p.ay - sim.y) <= p.r + D(4)) p.claim.seen = this.tick;
     }
+    const camp = campAt(this, sim.x, sim.y);
+    if (camp && holds(sim, camp)) camp.seen = this.tick;
     let fresh = 0;
     for (let dy = -R; dy <= R; dy += 16) for (let dx = -R; dx <= R; dx += 16) {
       if (dx * dx + dy * dy > R * R) continue;
@@ -239,6 +242,28 @@ export class Engine {
       if (sim.goal.id === "explorer" && sim.biomesSeen.size > 1) {
         sim.needs.purpose = Math.min(100, sim.needs.purpose + 15);
         addLog(sim, this.tick, "reached new kind of land", 0.4);
+      }
+    }
+  }
+
+  // Watchtowers: outsiders anywhere on a camp's land are spotted, and the band is warned.
+  watch() {
+    for (const camp of this.camps) {
+      if (!this.world.buildings.some((b) => b.camp === camp.id && b.kind === "watchtower" && b.done)) continue;
+      const band = this.sims.filter((s) => s.alive && holds(s, camp) && !(s.turn && s.turn.cur && s.turn.cur.st.type === "sleep") &&
+        Math.hypot(s.x - camp.x, s.y - camp.y) <= camp.r * 1.5);
+      if (!band.length) continue;
+      for (const o of this.sims) {
+        if (!o.alive || Math.hypot(o.x - camp.x, o.y - camp.y) > camp.r || allied(this, o, band[0])) continue;
+        camp.spotted = camp.spotted || {};
+        if (this.tick - (camp.spotted[o.id] ?? -1e9) < 60) continue;
+        camp.spotted[o.id] = this.tick;
+        this.emit("camp", `The watchtower spotted ${o.name} in ${campLabel(this, camp)}`, o);
+        for (const s of band) {
+          addLog(s, this.tick, `the watchtower spotted ${o.name} in our camp`, 0.8);
+          const busy = s.turn && s.turn.cur && ["attack", "driveoff", "approach"].includes(s.turn.cur.st.type);
+          if (!busy) this.interrupt(s, `${o.name} is in our camp`);
+        }
       }
     }
   }
@@ -472,18 +497,18 @@ export class Engine {
         sim.status = `walking to ${o.name}`;
         return true;
       }
-      case "talk": case "lie": case "gift": case "trade": case "ally": case "help": case "steal": case "attack": case "driveoff": {
+      case "talk": case "lie": case "gift": case "trade": case "ally": case "pact": case "help": case "steal": case "attack": case "driveoff": {
         const o = this.simById(st.target);
         if (!o || !o.alive) return fail("they were gone");
         if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 4) return fail(`${o.name} had walked off`);
         const asleep = o.turn && o.turn.cur && o.turn.cur.st.type === "sleep";
         if (asleep && !["steal", "attack"].includes(st.type)) return fail(`${o.name} was asleep`);
-        if (st.type === "driveoff" && !intrudedClaim(this, sim, o)) return fail(`${o.name} had already left`);
+        if (st.type === "driveoff" && !intruding(this, sim, o)) return fail(`${o.name} had already left`);
         if ((st.type === "gift") && !sim.inv[st.item]) return fail(`I had no ${st.item} left to give`);
         if (st.type === "trade" && (sim.inv[st.deal.give] || 0) < st.deal.giveN) return fail("I no longer had what I offered");
-        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", help: "helping", steal: "sneaking", attack: "fighting", driveoff: "driving off" };
+        const verbs = { talk: "talking", lie: "talking", gift: "giving a gift", trade: "trading", ally: "proposing an alliance", pact: "proposing a pact", help: "helping", steal: "sneaking", attack: "fighting", driveoff: "driving off" };
         sim.status = `${verbs[st.type]} with ${o.name}`.replace("sneaking with", "sneaking up on").replace("fighting with", "fighting");
-        if (st.type === "trade" || st.type === "ally") st.offer = this.makeOffer(sim, o, st);
+        if (st.type === "trade" || st.type === "ally" || st.type === "pact") st.offer = this.makeOffer(sim, o, st);
         const place = st.place != null ? w.patches[st.place].label : st.patch != null ? w.patches[st.patch].label : null;
         const acts = {
           talk: place ? `telling ${o.name} about the ${place}` : `chatting with ${o.name}`,
@@ -491,19 +516,40 @@ export class Engine {
           gift: `giving ${o.name} ${st.item}`,
           trade: st.deal && `offering ${o.name} ${st.deal.giveN} ${st.deal.give} for 1 ${st.deal.get}`,
           ally: `asking ${o.name} to join forces with me`,
+          pact: `asking ${o.name} for a pact between our two bands`,
           help: `helping ${o.name} with their work`,
           attack: `attacking ${o.name}`,
-          driveoff: `telling ${o.name} to get off ${sim.band != null ? "our" : "my"} ${place}`,
+          driveoff: `telling ${o.name} to get out of ${sim.band != null ? "our" : "my"} camp`,
         };
-        if (acts[st.type]) speak(this, sim, o, st.type, acts[st.type], { place, item: st.item || (st.deal && st.deal.give) });
+        if (acts[st.type]) speak(this, sim, o, st.type, acts[st.type], { place: st.type === "driveoff" ? "camp" : place, item: st.item || (st.deal && st.deal.give) });
         return true;
       }
-      case "claim": case "guard": {
-        const p = w.patches[st.patch];
-        if (Math.hypot(p.ax - sim.x, p.ay - sim.y) > p.r + D(5, 3)) return fail(`the ${p.label} was out of reach`);
-        if (st.type === "claim" && p.claim && !ownsClaim(sim, p)) return fail(`${claimWho(this, p)} had claimed the ${p.label} first`);
-        if (st.type === "guard" && !ownsClaim(sim, p)) return fail(`the ${p.label} was no longer ours`);
-        sim.status = st.type === "claim" ? `claiming the ${p.label}` : `guarding the ${p.label}`;
+      case "sip":
+        if (!sim.inv.water) return fail("my waterskin was empty");
+        sim.status = "drinking"; return true;
+      case "fill":
+        if (!sim.inv.waterskin || !nearFresh(w, sim.x, sim.y, Math.round(D(4, 3)))) return fail("there was no fresh water here");
+        sim.status = "filling a waterskin"; return true;
+      case "camp":
+        if (!canFoundCamp(this, sim, sim.x, sim.y)) return fail("this land was taken");
+        sim.status = "setting up camp"; return true;
+      case "site": {
+        const camp = this.camps.find((c) => c.id === st.camp);
+        if (!camp || !holds(sim, camp)) return fail("the camp was no longer ours");
+        if (this.world.buildings.some((b) => b.camp === camp.id && !b.done && !b.ruined)) return fail("a building was already started here");
+        sim.status = `marking out a ${BUILDINGS[st.kind].label}`; return true;
+      }
+      case "build": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        if (!b || b.done || !holds(sim, b)) return fail("the building site was gone");
+        if (Math.hypot(b.x - sim.x, b.y - sim.y) > D(10) && b.kind !== "palisade") return fail("the site was out of reach");
+        sim.status = `building a ${BUILDINGS[b.kind].label}`; return true;
+      }
+      case "deposit": case "storeEat": case "raid": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        if (!b || !b.done || Math.hypot(b.x - sim.x, b.y - sim.y) > D(8)) return fail("the store was out of reach");
+        if (st.type !== "deposit" && !(b.items[st.item] > 0)) return fail(`the store had no ${st.item} left`);
+        sim.status = st.type === "deposit" ? "filling the store" : st.type === "storeEat" ? "eating" : `taking ${st.item} from a store`;
         return true;
       }
       case "rest": sim.status = "resting"; return true;
@@ -547,29 +593,84 @@ export class Engine {
         sim.x = end[0]; sim.y = end[1];
         break;
       }
-      case "talk": case "lie": case "gift": case "help": case "steal": case "attack": case "trade": case "ally": case "driveoff":
+      case "talk": case "lie": case "gift": case "help": case "steal": case "attack": case "trade": case "ally": case "pact": case "driveoff":
         this.finishSocial(sim, st);
         break;
-      case "claim": {
-        const p = w.patches[st.patch];
-        if (p.claim) break;
-        if (claimsOf(this, sim).length >= CONFIG.claimsPerBand) break;
-        p.claim = { band: sim.band, sim: sim.id, tick: t, seen: t };
-        const who = claimWho(this, p);
-        addLog(sim, t, `claimed the ${p.label} for ${sim.band != null ? who : "myself"}`, 0.8);
-        this.emit("claim", `${sim.name} claimed the ${p.label}${sim.band != null ? ` for ${who}` : ""}`, sim);
-        if (g === "leader" || g === "hoarder") n.purpose = Math.min(100, n.purpose + 15);
-        // Those who saw it don't like it much.
+      case "sip":
+        if (!sim.inv.water) break;
+        sim.inv.water--; if (!sim.inv.water) delete sim.inv.water;
+        n.thirst = Math.max(0, n.thirst - 30);
+        break;
+      case "fill":
+        sim.inv.water = 3;
+        break;
+      case "camp": {
+        if (!canFoundCamp(this, sim, sim.x, sim.y)) break;
+        const camp = foundCamp(this, sim);
+        const who = holderName(this, camp);
+        addLog(sim, t, `set up camp for ${sim.band != null ? who : "myself"}`, 0.9);
+        this.emit("camp", `${sim.name} set up a camp${sim.band != null ? ` for ${who}` : ""}`, sim);
+        if (g === "leader" || g === "builder" || g === "hoarder") n.purpose = Math.min(100, n.purpose + 15);
+        for (const o of holders(this, camp)) if (o !== sim) addLog(o, t, `${sim.name} set up a camp for us`, 0.7);
+        // Those who saw it, and lost land they used, don't like it much.
         for (const o of this.sims) {
-          if (!o.alive || o === sim || ownsClaim(o, p) || Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.viewRadius) continue;
+          if (!o.alive || o === sim || holds(o, camp) || allied(this, o, sim) || Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.viewRadius) continue;
           feel(o, sim, -6, -4);
-          addLog(o, t, `saw ${sim.name} claim the ${p.label}`, 0.6);
+          addLog(o, t, `saw ${sim.name} set up camp and claim the land around it`, 0.6);
         }
         break;
       }
-      case "guard":
-        if (g === "protector") n.purpose = Math.min(100, n.purpose + 6);
+      case "site": {
+        const camp = this.camps.find((c) => c.id === st.camp);
+        if (!camp || this.world.buildings.some((b) => b.camp === camp.id && !b.done && !b.ruined)) break;
+        const b = startSite(this, sim, camp, st.kind);
+        const d = BUILDINGS[st.kind];
+        addLog(sim, t, `started building a ${d.label}: it needs ${missingWords(missing(b))}`, 0.7);
+        this.emit("build", `${sim.name} started a ${d.label} for ${holderName(this, camp)}`, sim);
+        for (const o of holders(this, camp)) if (o !== sim) addLog(o, t, `${sim.name} started a ${d.label} in our camp; it needs ${missingWords(missing(b))}`, 0.6);
+        work(this, sim, b, 0);
         break;
+      }
+      case "build": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        if (!b || b.done) break;
+        const before = Object.values(b.got).reduce((a, v) => a + v, 0);
+        const done = work(this, sim, b, st.cost);
+        const brought = Object.values(b.got).reduce((a, v) => a + v, 0) - before;
+        if (!done) addLog(sim, t, brought ? `brought ${brought} materials to the ${BUILDINGS[b.kind].label}` : `worked on the ${BUILDINGS[b.kind].label}`, 0.3);
+        if (g === "builder") n.purpose = Math.min(100, n.purpose + 5);
+        break;
+      }
+      case "deposit": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        const dep = depositable(sim.inv);
+        let count = 0;
+        for (const [k, v] of Object.entries(dep)) {
+          b.items[k] = (b.items[k] || 0) + v;
+          sim.inv[k] -= v; if (!sim.inv[k]) delete sim.inv[k];
+          count += v;
+        }
+        if (count) addLog(sim, t, `put ${count} things in our store`, 0.3);
+        if (g === "hoarder") n.purpose = Math.min(100, n.purpose + count);
+        break;
+      }
+      case "storeEat": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        if (!(b.items[st.item] > 0)) break;
+        b.items[st.item]--; if (!b.items[st.item]) delete b.items[st.item];
+        this.eatEffect(sim, st.item, 1, st.cooked);
+        break;
+      }
+      case "raid": {
+        const b = w.buildings.find((x) => x.id === st.building);
+        const got = Math.min(3, b.items[st.item] || 0, capacity(sim) - carried(sim.inv));
+        if (got <= 0) break;
+        b.items[st.item] -= got; if (!b.items[st.item]) delete b.items[st.item];
+        sim.inv[st.item] = (sim.inv[st.item] || 0) + got;
+        if (b.camp == null) addLog(sim, t, `took ${got} ${st.item} from an abandoned store`, 0.4);
+        else poached(this, sim, b, "store", st.item, got);
+        break;
+      }
       case "drink":
         n.thirst = Math.max(0, n.thirst - 45);
         break;
@@ -583,7 +684,7 @@ export class Engine {
       case "forage": case "gather": {
         const p = w.patches[st.patch];
         const def = RES[p.kind];
-        let got = Math.min(def.yield, Math.floor(p.amount));
+        let got = Math.min(def.yield + (st.type === "gather" ? toolBonus(sim.inv, p.kind) : 0), Math.floor(p.amount));
         if (st.type === "gather") got = Math.min(got, capacity(sim) - carried(sim.inv));
         if (got <= 0) break;
         if (def.risk && this.rng.chance(def.risk)) {
@@ -597,11 +698,11 @@ export class Engine {
           const eat = Math.max(1, Math.min(got, Math.ceil(n.hunger / food.hunger)));
           p.amount -= eat;
           this.eatEffect(sim, p.item, eat, false);
-          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p, p.item, eat);
+          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p.claim, p.label, p.item, eat);
         } else {
           p.amount -= got;
           sim.inv[p.item] = (sim.inv[p.item] || 0) + got;
-          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p, p.item, got);
+          if (p.claim && !ownsClaim(sim, p)) poached(this, sim, p.claim, p.label, p.item, got);
           addLog(sim, t, `gathered ${got} ${itemName(p.item, sim)}`, p.kind === "flint" ? 0.7 : 0.15);
           if (p.kind === "flint" && g === "hoarder") n.purpose = Math.min(100, n.purpose + 20 * got);
           if (p.kind === "herbs" && g === "healer") n.purpose = Math.min(100, n.purpose + 10);
@@ -634,12 +735,6 @@ export class Engine {
           w.fires.push({ x: sim.x, y: sim.y, ticks: 200, owner: sim.id, ownerName: sim.name });
           if (g === "firekeeper") n.purpose = Math.min(100, n.purpose + 25);
         }
-        if (st.recipe === "shelter") {
-          const s = { x: sim.x, y: sim.y, owner: sim.id, ownerName: sim.name };
-          w.shelters.push(s);
-          sim.home = s;
-          if (g === "builder") n.purpose = Math.min(100, n.purpose + 60);
-        }
         if (r.tool && g === "toolmaker") n.purpose = Math.min(100, n.purpose + 30);
         addLog(sim, t, `made a ${r.label}`, 0.8);
         this.emit("craft", `${sim.name} made a ${r.label}`, sim);
@@ -662,7 +757,7 @@ export class Engine {
     const o = this.simById(st.target);
     const t = this.tick, w = this.world;
     if (!o || !o.alive) return;
-    if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 6 && st.type !== "trade" && st.type !== "ally") {
+    if (Math.hypot(o.x - sim.x, o.y - sim.y) > CONFIG.talkRange + 6 && !["trade", "ally", "pact"].includes(st.type)) {
       addLog(sim, t, `${o.name} walked off before I could finish`, 0.2);
       return;
     }
@@ -716,6 +811,10 @@ export class Engine {
       case "help": {
         const cur = o.turn && o.turn.cur;
         if (cur && ["craft", "gather"].includes(cur.st.type)) cur.elapsed = Math.min(cur.dur - 1, cur.elapsed + 2);
+        if (cur && cur.st.type === "build") {
+          const b = w.buildings.find((x) => x.id === cur.st.building);
+          if (b && !b.done && Object.keys(missing(b)).length === 0) b.work += 2;
+        }
         feel(o, sim, 12, 8); feel(sim, o, 4);
         sim.needs.social = Math.min(100, sim.needs.social + 10);
         if (sim.goal.id === "protector") sim.needs.purpose = Math.min(100, sim.needs.purpose + 10);
@@ -732,11 +831,11 @@ export class Engine {
         fight(this, sim, o);
         break;
       case "driveoff": {
-        const p = w.patches[st.patch];
-        if (p.claim && ownsClaim(sim, p) && !ownsClaim(o, p)) driveOff(this, sim, o, p);
+        const camp = intruding(this, sim, o);
+        if (camp) driveOff(this, sim, o, camp);
         break;
       }
-      case "trade": case "ally":
+      case "trade": case "ally": case "pact":
         if (st.offer && st.offer.pending) {
           st.offer.pending = false;
           st.offer.expired = true;
@@ -761,6 +860,12 @@ export class Engine {
       const gain = itemValue(d.give) * d.giveN - itemValue(d.get) + (FOOD[d.give] ? to.needs.hunger / 30 : 0);
       o("accept", `accept: give 1 ${itemName(d.get, to)}, get ${d.giveN} ${itemName(d.give, to)}`, 0.4 + gain / 3 + r.aff / 60 + (r.trust - 50) / 100 + (to.goal.id === "trader" ? 0.8 : 0));
       o("refuse", `refuse the trade`, 0.5 - gain / 6);
+    } else if (st.type === "pact") {
+      const a = bandOf(this, from), b = bandOf(this, to);
+      text = `${from.name} of ${a.name} proposes a pact with ${b.name}: we share our land and stand together in a fight.`;
+      const lead = b.leader === to.id;
+      o("accept", `agree to the pact with ${a.name}`, 0.2 + r.aff / 50 + (r.trust - 50) / 100 + contested(this, to) * 0.6 + (lead ? 0.2 : 0) + to.traits.sociability * 0.03);
+      o("refuse", "say no", 0.45 - r.aff / 100 + (to.goal.id === "hoarder" ? 0.3 : 0));
     } else {
       const band = bandOf(this, from);
       text = band ? `${from.name} asks me to join ${band.name}.` : `${from.name} proposes an alliance with me.`;
@@ -797,6 +902,9 @@ export class Engine {
     offer.answer = pick.name;
     const t = this.tick;
     if (pick.name === "accept") {
+      // Offers that crossed: they are already together.
+      if (offer.kind === "ally" && from.band != null && from.band === to.band) return;
+      if (offer.kind === "pact" && pactBetween(this, from.band, to.band)) return;
       if (offer.kind === "trade") {
         const d = offer.deal;
         if ((from.inv[d.give] || 0) < d.giveN || !(to.inv[d.get] > 0)) {
@@ -812,18 +920,29 @@ export class Engine {
         addLog(from, t, `traded ${d.giveN} ${d.give} to ${to.name} for 1 ${d.get}`, 0.6);
         addLog(to, t, `traded 1 ${d.get} to ${from.name} for ${d.giveN} ${d.give}`, 0.6);
         this.emit("trade", `${from.name} traded ${d.giveN} ${d.give} to ${to.name} for 1 ${d.get}`, from);
+      } else if (offer.kind === "pact") {
+        if (from.band == null || to.band == null || from.band === to.band) return;
+        makePact(this, from.band, to.band);
+        const a = bandOf(this, from), b = bandOf(this, to);
+        feel(from, to, 12, 10); feel(to, from, 12, 10);
+        for (const s of this.sims) if (s.alive && (s.band === from.band || s.band === to.band)) addLog(s, t, `${a.name} and ${b.name} made a pact: we share land and stand together`, 0.85);
+        this.emit("band", `${a.name} and ${b.name} made a pact`, from);
       } else {
+        const wasIn = from.band;
         const { band, fresh } = joinBand(this, from, to);
+        // Whoever already had the band brought the other in.
+        const [host, joiner] = wasIn === band.id ? [from, to] : [to, from];
         feel(from, to, 15, 10); feel(to, from, 15, 10);
-        addLog(from, t, fresh ? `formed ${band.name} with ${to.name}` : `${to.name} joined ${band.name}`, 0.9);
-        addLog(to, t, fresh ? `formed ${band.name} with ${from.name}` : `joined ${band.name}`, 0.9);
-        this.emit("band", fresh ? `${from.name} and ${to.name} formed ${band.name}` : `${to.name} joined ${band.name}`, from);
+        addLog(host, t, fresh ? `formed ${band.name} with ${joiner.name}` : `${joiner.name} joined ${band.name}`, 0.9);
+        addLog(joiner, t, fresh ? `formed ${band.name} with ${host.name}` : `joined ${band.name}`, 0.9);
+        this.emit("band", fresh ? `${from.name} and ${to.name} formed ${band.name}` : `${joiner.name} joined ${band.name}`, from);
       }
       speak(this, to, from, "accept", `accepting ${from.name}'s offer`);
     } else if (pick.name === "refuse") {
       feel(from, to, -5);
-      addLog(from, t, `${to.name} turned down my ${offer.kind === "trade" ? "trade" : "alliance"}`, 0.4);
-      addLog(to, t, `turned down ${from.name}'s ${offer.kind === "trade" ? "trade" : "alliance"}`, 0.3);
+      const what = offer.kind === "ally" ? "alliance" : offer.kind;
+      addLog(from, t, `${to.name} turned down my ${what}`, 0.4);
+      addLog(to, t, `turned down ${from.name}'s ${what}`, 0.3);
       speak(this, to, from, "refuse", `turning down ${from.name}'s offer`);
     } else {
       speak(this, to, from, "attack", `attacking ${from.name} instead of answering their offer`);

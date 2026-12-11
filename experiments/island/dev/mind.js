@@ -47,6 +47,7 @@ const CANNED = {
   gift: ["Here, {t}. Take these {item}.", "For you, {t}. No strings."],
   trade: ["{t}, a fair swap: my {item} for yours?", "Let's trade, {t}."],
   ally: ["Stick with me, {t}. We'll last longer together.", "{t}, join us. Safer in numbers."],
+  pact: ["Our bands should stand together, {t}.", "Share the land with us, {t}, and we'll have your back."],
   attack: ["Get away from me, {t}!", "You had this coming, {t}!"],
   accept: ["Deal, {t}.", "All right, {t}. I'm in."],
   refuse: ["No thanks, {t}.", "Not a chance, {t}."],
@@ -287,7 +288,7 @@ export function ask(engine, sim, question) {
 
 const STORY_RULES = `You are the chronicler of a small island where castaways try to survive. Write the story of one day as a short chapter in past tense and plain words: two short paragraphs, or one if little happened. Use only what the notes say: never invent trades, objects, deaths, fights, alliances or discoveries. Call castaways by name or "they", never "he" or "she". No title, no headings, no lists.`;
 
-const STORY_ORDER = ["death", "fight", "claim", "theft", "lie", "band", "castaway", "discovery", "craft", "mishap", "trade", "whisper", "social"];
+const STORY_ORDER = ["death", "fight", "claim", "theft", "lie", "band", "camp", "build", "castaway", "discovery", "craft", "mishap", "trade", "whisper", "social"];
 
 export function chronicle(engine, day) {
   const from = (day - 1) * CONFIG.dayTicks, to = day * CONFIG.dayTicks;

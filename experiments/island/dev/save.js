@@ -1,12 +1,15 @@
 // Keeps the island in localStorage so a returning visitor carries on where they left off.
 //
 // One slot: the island being played. The world's terrain and patch layout come back from
-// its seed; what changed since (amounts left, fires, shelters, bodies, bands) and every
+// its seed; what changed since (amounts left, fires, camps, buildings, gardens, bodies,
+// bands, pacts) and every
 // castaway's state are stored. Plans in progress are not: castaways start a fresh turn.
 
 import { CONFIG } from "./config.js";
 import { makeRng } from "./rng.js";
 import { setNextSimId } from "./sim.js";
+import { BUILDINGS } from "./data.js";
+import { refreshLand } from "./camps.js";
 
 const KEY = "island:save";
 const VERSION = 1;
@@ -54,7 +57,6 @@ function snapshot(engine, keep) {
     const { turn, ...rest } = s;
     return {
       ...rest,
-      home: s.home ? w.shelters.indexOf(s.home) : -1,
       status: s.alive ? "idle" : s.status,
       waitingSince: null,
       speech: null,
@@ -75,14 +77,18 @@ function snapshot(engine, keep) {
     bands: engine.bands,
     story: engine.story.map(({ day, text, by, at }) => ({ day, text, by, at })),
     nextBandId: engine.nextBandId,
+    camps: engine.camps,
+    pacts: engine.pacts,
+    nextCampId: engine.nextCampId,
+    nextBuildingId: engine.nextBuildingId,
     nextOfferId: engine.nextOfferId,
     nextSimId: Math.max(0, ...engine.sims.map((s) => s.id)) + 1,
     world: {
       amounts: w.patches.map((p) => p.amount),
       fallow: w.patches.map((p) => p.fallow || 0),
-      claims: w.patches.map((p) => p.claim || null),
+      gardens: w.patches.filter((p) => p.garden != null),
       fires: w.fires,
-      shelters: w.shelters,
+      buildings: w.buildings,
       bodies: w.bodies,
     },
     sims,
@@ -120,19 +126,31 @@ export function restore(engine, s) {
   engine.nextBandId = s.nextBandId || 1;
   engine.nextOfferId = s.nextOfferId || 1;
   engine.rng = makeRng(`sims:${w.seed}:${s.tick}`);
+  // Gardens are patches the island didn't place; they go back at the same ids.
+  for (const g of s.world.gardens || []) { if (g.id === w.patches.length) w.patches.push(g); }
   s.world.amounts.forEach((a, i) => { if (w.patches[i]) w.patches[i].amount = a; });
   (s.world.fallow || []).forEach((f, i) => { if (w.patches[i] && f) w.patches[i].fallow = f; });
-  (s.world.claims || []).forEach((c, i) => { if (w.patches[i]) w.patches[i].claim = c; });
   w.fires = s.world.fires || [];
-  w.shelters = s.world.shelters || [];
   w.bodies = s.world.bodies || [];
+  engine.camps = s.camps || [];
+  engine.pacts = s.pacts || [];
+  engine.nextCampId = s.nextCampId || 1;
+  engine.nextBuildingId = s.nextBuildingId || 1;
+  w.buildings = s.world.buildings || [];
+  // Saves from before camps: shelters stand on their own, still home to whoever built them.
+  for (const old of s.world.shelters || []) {
+    w.buildings.push({ id: engine.nextBuildingId++, kind: "shelter", x: Math.round(old.x), y: Math.round(old.y), camp: null, band: null, sim: null,
+      by: old.owner, got: { ...BUILDINGS.shelter.needs }, work: BUILDINGS.shelter.work, done: true, tick: 0 });
+  }
   engine.sims = s.sims.map((x) => ({
     ...x,
-    home: x.home >= 0 ? w.shelters[x.home] || null : null,
+    home: undefined,
     turn: null,
     explored: x.explored || new Uint8Array(Math.ceil(w.N / CONFIG.exploreCell) ** 2),
     nextTurnAt: s.tick + 1,
   }));
+  for (const x of engine.sims) delete x.home;
   setNextSimId(s.nextSimId);
+  refreshLand(engine);
   return true;
 }

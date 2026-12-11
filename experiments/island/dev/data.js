@@ -24,8 +24,13 @@ export const RES = {
   flint:     { label: "flint outcrop",  item: "flint",     cost: 4, yield: 1, max: 5,  regen: 0,   count: 2,  biomes: [T.ROCK],            color: "#2b2f3a", fixedCount: true },
   flowers:   { label: "flower meadow",  item: "flowers",   cost: 1, yield: 2, max: 8,  regen: 50,  count: 8,  biomes: [T.GRASS],           color: "#ffd84a" },
   herbs:     { label: "healing herbs",  item: "herbs",     cost: 2, yield: 1, max: 4,  regen: 120, count: 4,  biomes: [T.SWAMP, T.FOREST], color: "#3fe0a0" },
-  fish:      { label: "fishing spot",   item: "fish",      cost: 3, yield: 2, max: 8,  regen: 60,  count: 6,  biomes: [T.SHALLOW], needs: "spear", color: "#b8e6ff" },
+  fish:      { label: "fishing spot",   item: "fish",      cost: 3, yield: 2, max: 8,  regen: 60,  count: 6,  biomes: [T.SHALLOW], needs: ["spear", "net"], color: "#b8e6ff" },
+  // Never placed by the island: a finished garden building becomes one of these.
+  garden:    { label: "garden",         item: "vegetables", cost: 2, yield: 3, max: 8, regen: 0,   count: 0,  biomes: [],                color: "#7fdc4a" },
 };
+
+// Tools that add to what one gather brings in.
+export const TOOL_BONUS = { wood: { axe: 2 }, fibre: { knife: 1 }, roots: { knife: 1 }, herbs: { knife: 1 }, fish: { net: 1 } };
 
 // Effects of eating one item. Cooked food (by a fire) doubles hunger relief.
 export const FOOD = {
@@ -37,20 +42,42 @@ export const FOOD = {
   toadstools:{ hunger: 10, health: -25 },
   eggs:      { hunger: 22 },
   fish:      { hunger: 25 },
+  vegetables:{ hunger: 14 },
 };
 
+// Things one castaway makes alone, in one go. `what` is the effect, shown in the menu.
 export const RECIPES = {
-  spear:   { label: "spear",    needs: { wood: 1, flint: 1 }, cost: 3, tool: true },
-  basket:  { label: "basket",   needs: { fibre: 3 },          cost: 3, tool: true },
-  fire:    { label: "campfire", needs: { wood: 3 }, requires: "flint", cost: 3, place: true },
-  shelter: { label: "shelter",  needs: { wood: 6, fibre: 4, stone: 2 }, cost: 6, place: true },
+  spear:     { label: "spear",       needs: { wood: 1, flint: 1 },          cost: 3, tool: true, what: "fish, and hit hard in a fight" },
+  basket:    { label: "basket",      needs: { fibre: 3 },                   cost: 3, tool: true, what: "carry 6 more" },
+  axe:       { label: "stone axe",   needs: { wood: 1, stone: 1, fibre: 1 }, cost: 3, tool: true, what: "more wood, faster building" },
+  knife:     { label: "stone knife", needs: { stone: 2 },                   cost: 2, tool: true, what: "more fibre, roots and herbs" },
+  net:       { label: "fishing net", needs: { fibre: 4 },                   cost: 3, tool: true, what: "catch more fish" },
+  waterskin: { label: "waterskin",   needs: { fibre: 2, coconuts: 1 },      cost: 2, tool: true, what: "carry water" },
+  club:      { label: "club",        needs: { wood: 2 },                    cost: 2, tool: true, what: "hit harder in a fight" },
+  fire:      { label: "campfire",    needs: { wood: 3 }, requires: "flint", cost: 3, place: true },
 };
 
-export const TOOLS = new Set(["spear", "basket"]);
+// Built inside a camp, by anyone of its band, over several visits: materials are
+// brought (from hands or the camp's store) and then `work` points of labour are spent.
+// `grow`: how much the camp's land grows when it is finished (a distance on the 512 map).
+export const BUILDINGS = {
+  shelter:    { label: "shelter",      needs: { wood: 6, fibre: 2, stone: 2 }, work: 8,  grow: 4,  what: "a home: warm, safe sleep" },
+  store:      { label: "store",        needs: { wood: 4, fibre: 2 },           work: 6,  grow: 4,  what: "keeps the band's food and materials" },
+  rack:       { label: "drying rack",  needs: { wood: 3, fibre: 2 },           work: 4,  grow: 2,  what: "smokes food like a fire that never goes out" },
+  garden:     { label: "garden",       needs: { roots: 3, wood: 2 },           work: 6,  grow: 4,  what: "grows vegetables in the camp" },
+  palisade:   { label: "palisade",     needs: { wood: 10, fibre: 3 },          work: 12, grow: 0,  what: "a wall: the camp is easier to defend" },
+  watchtower: { label: "watchtower",   needs: { wood: 6, stone: 3, fibre: 2 }, work: 8,  grow: 6,  what: "warns the band when outsiders come in" },
+  totem:      { label: "totem",        needs: { wood: 2, stone: 2 },           work: 3,  grow: 10, what: "marks the camp's land, which grows" },
+};
+
+export const TOOLS = new Set(Object.keys(RECIPES).filter((k) => RECIPES[k].tool));
+// Carried, but weighs nothing: sips of water in a waterskin.
+export const WEIGHTLESS = new Set(["water"]);
 
 // What the sim calls an item. Poisonous mushrooms only look poisonous to sharp sims.
 export function itemName(item, sim) {
   if (item === "toadstools") return sim && sim.traits.wits >= 6 ? "toadstools (poisonous)" : "mushrooms";
+  if (item === "water") return "drinks of water";
   return item;
 }
 

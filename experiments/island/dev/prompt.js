@@ -7,6 +7,8 @@ import { needWords, traitWords, ageWords } from "./sim.js";
 import { dirName } from "./world.js";
 import { patchLabel } from "./actions.js";
 import { bandOf, bandMembers, relWords, sameBand, ownsClaim, claimWho } from "./social.js";
+import { BUILDINGS } from "./data.js";
+import { campsOf, campAt, campLabel, buildingsIn, missing, missingWords, storeOf, pactBetween, friendlyTo, allied } from "./camps.js";
 
 export const SYSTEM = `You control one castaway on a small island. Each turn you pick actions one at a time from a menu until your action points run out.
 Rules of thumb:
@@ -17,6 +19,7 @@ Rules of thumb:
 - At night, sleep, ideally in a shelter or by a fire.
 - Places you only remember may have changed since you saw them.
 - Other castaways remember how you treat them. Friends share, help and defend each other.
+- A camp makes the land around it yours. Building it up and filling its store keeps the whole band alive.
 - Act like your character: your traits, your life goal and your feelings about people matter.
 Answer with the name of one option, exactly as written before the colon. If that option lists "then:" choices, add " then " and one of them: what you will do right after it.`;
 
@@ -38,7 +41,10 @@ function describe(sim, engine, ctx) {
   if (band) {
     const others = bandMembers(engine, band).filter((s) => s !== sim).map((s) => s.name);
     lines.push(`I belong to ${band.name}${others.length ? ` with ${others.join(", ")}` : ""}.${band.leader === sim.id ? " I lead it." : ""}`);
+    const pacts = engine.bands.filter((b) => pactBetween(engine, band.id, b.id)).map((b) => b.name);
+    if (pacts.length) lines.push(`We have a pact with ${pacts.join(" and ")}: we share land and stand together.`);
   }
+  lines.push(...campLines(sim, engine, ctx));
   lines.push("");
   lines.push(`Now: day ${engine.dayAt(ctx.tickAt)}, ${clock(engine, ctx.tickAt)} (${night ? "night" : "day"}).`);
   lines.push(`I am ${w.thirst}, ${w.hunger}, ${w.energy}, ${w.health}, ${w.warmth}, ${w.social}, ${w.purpose}.`);
@@ -77,7 +83,7 @@ function describe(sim, engine, ctx) {
     const age = engine.tick - pm.seen, amt = Math.floor(pm.amount);
     const left = p.kind === "water" ? "" : amt <= 0 ? ", empty" : `, ${amt} left`;
     const seen = age < 6 ? "" : `, seen ${ageWords(age)}`;
-    const claim = p.claim ? (ownsClaim(sim, p) ? (sim.band != null ? ", ours" : ", mine") : `, claimed by ${claimWho(engine, p)}`) : "";
+    const claim = p.claim ? (ownsClaim(sim, p) ? (sim.band != null ? ", ours" : ", mine") : `, on ${claimWho(engine, p)}'s land${friendlyTo(engine, sim, p.claim) ? " (allies)" : ""}`) : "";
     lines.push(`- ${patchLabel(p, sim)} ${d} px ${dirName(p.ax - ctx.x, p.ay - ctx.y)}${left}${claim}${seen}${told}`);
   }
 
@@ -86,11 +92,37 @@ function describe(sim, engine, ctx) {
   lines.push("Nearby:");
   if (!near.length) lines.push("- no one");
   for (const o of near) {
-    const mate = sameBand(sim, o) ? ", in my band" : "";
+    const inCamp = campAt(engine, o.x, o.y);
+    const mate = sameBand(sim, o) ? ", in my band" : allied(engine, sim, o) ? ", our ally" : inCamp && ownsClaimCamp(sim, inCamp) ? ", inside our camp" : "";
     const op = m.opinions.get(o.name);
     lines.push(`- ${o.name}, ${Math.round(Math.hypot(o.x - sim.x, o.y - sim.y))} px ${dirName(o.x - sim.x, o.y - sim.y)}, ${o.status}; ${relWords(sim, o)}${mate}${op ? `. I think: ${op.text}` : ""}`);
   }
   return lines;
+}
+
+const ownsClaimCamp = (sim, c) => (c.band != null ? sim.band === c.band : c.sim === sim.id);
+
+// My camp: where it is, what stands there, what the store holds, what is being built.
+function campLines(sim, engine, ctx) {
+  const out = [];
+  for (const camp of campsOf(engine, sim)) {
+    const d = Math.round(Math.hypot(camp.x - ctx.x, camp.y - ctx.y));
+    const where = d <= camp.r ? "here, I am on its land" : `${d} px ${dirName(camp.x - ctx.x, camp.y - ctx.y)}`;
+    const all = buildingsIn(engine, camp);
+    const done = all.filter((b) => b.done).map((b) => BUILDINGS[b.kind].label);
+    const site = all.find((b) => !b.done && !b.ruined);
+    const store = storeOf(engine, camp);
+    const items = store ? Object.entries(store.items).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`) : [];
+    let line = `${campLabel(engine, camp, sim).replace(/^./, (c) => c.toUpperCase())}, ${where}:`;
+    line += done.length ? ` it has a ${done.join(", a ")}` : " nothing built yet";
+    if (store) line += `; the store holds ${items.length ? items.join(", ") : "nothing"}`;
+    if (site) {
+      const m = missing(site);
+      line += Object.keys(m).length ? `; the ${BUILDINGS[site.kind].label} being built needs ${missingWords(m)}` : `; the ${BUILDINGS[site.kind].label} being built needs ${Math.ceil(BUILDINGS[site.kind].work - site.work)} more work`;
+    }
+    out.push(line + ".");
+  }
+  return out;
 }
 
 function optionLines(menu) {

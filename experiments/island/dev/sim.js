@@ -1,7 +1,7 @@
 // A castaway: traits, needs, inventory, memory, and how they are put into words.
 
 import { CONFIG } from "./config.js";
-import { GOALS, NAMES, SKIN, TRAITS, TRAIT_WORDS, TOOLS, backstory } from "./data.js";
+import { GOALS, NAMES, SKIN, TRAITS, TRAIT_WORDS, TOOLS, WEIGHTLESS, backstory } from "./data.js";
 import { RES } from "./data.js";
 
 let nextId = 1;
@@ -47,7 +47,6 @@ export function createSim(rng, x, y, tick, takenNames) {
     turnNo: 0,
     waitingSince: null,
     status: "arriving",
-    home: null,
     flags: {},
     rel: new Map(),                // simId -> { aff -100..100, trust 0..100, met }
     band: null,
@@ -82,7 +81,7 @@ export function capacity(sim) {
 }
 export function carried(inv) {
   let n = 0;
-  for (const [k, v] of Object.entries(inv)) if (!TOOLS.has(k)) n += v;
+  for (const [k, v] of Object.entries(inv)) if (!TOOLS.has(k) && !WEIGHTLESS.has(k)) n += v;
   return n;
 }
 
@@ -109,7 +108,7 @@ export function needWords(n) {
   };
 }
 
-const KIND_VALUE = { water: 1.2, flint: 1, berries: 0.7, coconuts: 0.6, shellfish: 0.6, fish: 0.6, roots: 0.5, eggs: 0.5, herbs: 0.6, wood: 0.5, fibre: 0.5, stone: 0.4, mushrooms: 0.4, flowers: 0.3 };
+const KIND_VALUE = { water: 1.2, flint: 1, berries: 0.7, coconuts: 0.6, shellfish: 0.6, fish: 0.6, roots: 0.5, eggs: 0.5, herbs: 0.6, wood: 0.5, fibre: 0.5, stone: 0.4, mushrooms: 0.4, flowers: 0.3, garden: 0.8 };
 
 export function remember(sim, patch, tick, engine) {
   const known = sim.places.get(patch.id);
@@ -154,6 +153,6 @@ export function ageWords(ticks) {
 }
 
 export function isFoodPatch(kind) {
-  return ["berries", "roots", "coconuts", "shellfish", "mushrooms", "eggs", "fish"].includes(kind);
+  return ["berries", "roots", "coconuts", "shellfish", "mushrooms", "eggs", "fish", "garden"].includes(kind);
 }
 export { RES };
