@@ -309,6 +309,44 @@ export class Renderer {
         c.fillStyle = "#ffb000";
         c.fillRect(X - dpr, Y - 3 * dpr, 2 * dpr, 2 * dpr);
       }
+      // Caption: the model's pick in an amber box, or a small label that floats up and fades.
+      // It sits above the speech bubble when there is one.
+      const cap = s.caption;
+      if (cap && z >= 2) {
+        const age = performance.now() - cap.at;
+        if (age > cap.ms) s.caption = null;
+        else {
+          const fade = Math.min(1, (cap.ms - age) / (cap.model ? 1200 : 700));
+          const base = Y - (z >= 3 ? 20 : 8) * dpr - (s.speech ? 17 * dpr : 0);
+          c.save();
+          c.globalAlpha = fade;
+          // Narrow boxes: the text wraps, and "→ then …" starts a line of its own.
+          const fs = (cap.model ? 9 : 8) * dpr, lh = fs + 2 * dpr;
+          c.font = `${fs}px ui-monospace, Menlo, monospace`;
+          const lines = wrapText(c, cap.model ? `› ${cap.text}` : cap.text, CONFIG.captionWidth * dpr, 3);
+          const tw = Math.max(...lines.map((l) => c.measureText(l).width));
+          const top = base - (lines.length - 1) * lh;
+          if (cap.model) {
+            const pad = 3 * dpr;
+            c.fillStyle = "rgba(20, 18, 14, 0.88)";
+            c.fillRect(X - tw / 2 - pad, top - fs - pad / 2, tw + pad * 2, lines.length * lh + pad);
+            c.strokeStyle = "rgba(255, 176, 0, 0.7)";
+            c.lineWidth = dpr;
+            c.strokeRect(X - tw / 2 - pad + dpr / 2, top - fs - pad / 2 + dpr / 2, tw + pad * 2 - dpr, lines.length * lh + pad - dpr);
+            c.fillStyle = "#ffb000";
+            lines.forEach((l, i) => c.fillText(l, X, top + i * lh));
+          } else {
+            const rise = Math.min(1, age / cap.ms) * 8 * dpr;
+            lines.forEach((l, i) => {
+              c.fillStyle = "rgba(0,0,0,0.7)";
+              c.fillText(l, X + dpr, top + i * lh - rise + dpr);
+              c.fillStyle = "#d8f0c0";
+              c.fillText(l, X, top + i * lh - rise);
+            });
+          }
+          c.restore();
+        }
+      }
       // Speech bubble: a short line said to someone, shown for a few seconds.
       if (s.speech && z >= 2) {
         let text = s.speech.text;
@@ -353,6 +391,26 @@ export class Renderer {
     m.lineWidth = 1;
     m.strokeRect(x0 * k + 0.5, y0 * k + 0.5, (x1 - x0) * k, (y1 - y0) * k);
   }
+}
+
+// Splits text into lines no wider than `max` (at most `maxLines`, the last one cut with …).
+// A "→" always starts a new line.
+function wrapText(c, text, max, maxLines) {
+  const out = [];
+  for (const part of text.split(/ (?=→)/)) {
+    let line = "";
+    for (const word of part.split(" ")) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && c.measureText(next).width > max) { out.push(line); line = word; }
+      else line = next;
+    }
+    if (line) out.push(line);
+  }
+  if (out.length > maxLines) {
+    out.length = maxLines;
+    out[maxLines - 1] = out[maxLines - 1].replace(/\s*\S*$/, "") + " …";
+  }
+  return out;
 }
 
 export { ZOOMS };

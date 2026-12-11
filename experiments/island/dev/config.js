@@ -63,6 +63,9 @@ export const CONFIG = {
   offerWaitTicks: 8,    // how long a sim waits for an answer to an offer
   speech: true,         // short spoken lines on social actions
   speechTokens: 28,
+  captionModelMs: 7000, // how long the model's pick stays over a castaway's head (real time)
+  captionMs: 2200,      // a floating label for any other action as it starts
+  captionWidth: 120,    // caption text wraps at this many CSS pixels
   storyTokens: 240,     // one chapter of the island's story, written at each dawn
   notesTokens: 120,     // nightly diary, lesson and opinions
   askTokens: 110,

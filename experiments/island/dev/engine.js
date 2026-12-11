@@ -326,6 +326,7 @@ export class Engine {
     if (tr.execIndex < tr.steps.length) {
       const st = tr.steps[tr.execIndex++];
       if (!this.beginStep(sim, st)) return false;
+      if (st.type !== "wait") this.actionCaption(sim, st.type === "explore" || !st.label ? sim.status : shortLabel(st.label));
       tr.cur = { st, elapsed: 0, dur: st.dur ?? st.cost };
       sim.waitingSince = null;
       return true;
@@ -419,6 +420,9 @@ export class Engine {
     });
     if (sim.decisions.length > CONFIG.historyCap) sim.decisions.shift();
 
+    const o2 = res.then && o.next ? o.next.find((n) => n.name === res.then) : null;
+    const say = (x) => (x.type === "explore" ? x.name.replace(/-/g, " ") : shortLabel(x.label));
+    if (!invalid) this.modelCaption(sim, say(o) + (o2 && o2.type !== "end" ? ` → ${say(o2)}` : ""));
     if (o.type === "end") {
       if (ctx.left > 0) tr.steps.push({ type: "wait", label: "wait and rest", cost: ctx.left });
       applyOption(o, ctx);
@@ -428,7 +432,6 @@ export class Engine {
     applyOption(o, ctx);
     tr.steps.push(o.step);
     // The step chosen to follow it, in the same answer.
-    const o2 = res.then && o.next ? o.next.find((n) => n.name === res.then) : null;
     if (o2 && ctx.left > 0) {
       const d = sim.decisions[sim.decisions.length - 1];
       d.then = o2.name;
@@ -446,6 +449,19 @@ export class Engine {
     }
     if (o.type === "sleep" || ctx.left <= 0) tr.planning = false;
     else this.plan(sim);
+  }
+
+  // --- captions over a castaway's head --------------------------------------------------
+  // The model's pick stays a while; any other action as it starts gets a short floating
+  // label, unless a model pick is still showing.
+  modelCaption(sim, text) {
+    if (this.decider.name === "stub") return;
+    sim.caption = { text, at: performance.now(), ms: CONFIG.captionModelMs, model: true };
+  }
+  actionCaption(sim, text) {
+    const c = sim.caption, now = performance.now();
+    if (c && c.model && now - c.at < c.ms) return;
+    sim.caption = { text, at: now, ms: CONFIG.captionMs, model: false };
   }
 
   // --- executing steps ---------------------------------------------------------------
@@ -897,6 +913,7 @@ export class Engine {
       decider: this.decider.name, prompt, reply: text,
     });
     if (to.decisions.length > CONFIG.historyCap) to.decisions.shift();
+    if (!invalid) this.modelCaption(to, shortLabel(pick.label));
     if (!offer.pending || !from.alive || !to.alive) { offer.pending = false; return; }
     offer.pending = false;
     offer.answer = pick.name;
@@ -963,6 +980,13 @@ export class Engine {
       addLog(sim, this.tick, `ate ${count} ${itemName(item, sim)}${cooked ? ", roasted" : ""}`, 0.1);
     }
   }
+}
+
+// "gather wood at the deadwood (+2)" → "gather wood at the deadwood"
+function shortLabel(label) {
+  let t = String(label).replace(/\s*\([^)]*\)/g, "").replace(/, \d+ (px|pts)[^,]*$/, "").trim();
+  if (t.length > 44) t = t.slice(0, 43).replace(/\s+\S*$/, "") + "…";
+  return t;
 }
 
 export { patchLabel };

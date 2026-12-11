@@ -60,6 +60,7 @@ function snapshot(engine, keep) {
       status: s.alive ? "idle" : s.status,
       waitingSince: null,
       speech: null,
+      caption: null,
       chat: s.chat.filter((c) => !c.pending),
       // Decision history is most of a save (menus, odds, prompts): prompts are kept only on
       // the latest few, and the options left off each menu are not kept.
