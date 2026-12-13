@@ -19,6 +19,7 @@ experiments/<slug>/
 content/       about page, archive intro
 layouts/       templates (home, experiment page, archive with search)
 assets/css/    the retro theme
+shared/        code several experiments import (bundled into each prod/, not published alone)
 ```
 
 ## Weekly routine
@@ -41,6 +42,24 @@ highest `popularity` in front matter (not counting the ones already shown).
 
 **Custom build:** if `dev/` has its own `package.json` with a `build` script (Vite, etc.),
 `npm run build` runs that instead; make it output to `../prod`.
+
+## In-browser LLMs
+
+Experiments that run a model in the browser get it from `shared/llm.js`, never by naming a
+Hugging Face repo or file themselves. Browsers store a downloaded model per site, keyed by its
+URL, so when every experiment asks for the same file through the same wllama version, a visitor
+downloads each model once for the whole of sundaytokens.com.
+
+- Import from `../../../shared/llm.js`: `MODELS` / `QWEN35_08B` / `QWEN35_2B`, `loadModel(model,
+  params, onProgress)` (returns a loaded Wllama and asks the browser to keep the files),
+  `cachedFiles()` and `isCached(model)` to show "downloaded" in a picker, `hasWebGPU()`.
+- Need another model? Add an entry to `shared/llm.js`. Never change the repo or file of an
+  existing entry: every visitor would download it again.
+- wllama is pinned exactly in the root package.json. Upgrading it can change the cache, so
+  upgrade it for all experiments at once, and update the CDN import maps in each
+  `dev/index.html` to the same version.
+- To run a dev/ page unbundled, serve the repo root (not the experiment folder) so the
+  `../../../shared/` import resolves, e.g. http://localhost:5180/experiments/<slug>/dev/.
 
 ## Publishing a new experiment
 

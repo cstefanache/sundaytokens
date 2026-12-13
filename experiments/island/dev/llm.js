@@ -4,33 +4,15 @@
 // the menu's names, so every answer is valid. Small models read the options far better
 // when they answer with words than with letters, which they pick largely by position.
 
-import { Wllama, LoggerWithoutDebug } from "@wllama/wllama";
-import WasmFromCDN from "@wllama/wllama/esm/wasm-from-cdn.js";
+import { QWEN35_08B, QWEN35_2B, hasWebGPU, loadModel } from "../../../shared/llm.js";
 import { CONFIG } from "./config.js";
 
-const QWEN_08 = {
-  id: "qwen3.5-0.8b",
-  name: "Qwen3.5 0.8B",
-  repo: "unsloth/Qwen3.5-0.8B-GGUF",
-  file: "Qwen3.5-0.8B-Q4_K_M.gguf",
-  sizeMB: 533,
-};
-const QWEN_2 = {
-  id: "qwen3.5-2b",
-  name: "Qwen3.5 2B",
-  repo: "unsloth/Qwen3.5-2B-GGUF",
-  file: "Qwen3.5-2B-Q4_K_M.gguf",
-  sizeMB: 1281,
-};
+export { hasWebGPU };
 
 export const MODELS = [
-  { ...QWEN_08, note: "for most laptops and phones" },
-  { ...QWEN_2, note: "smarter, needs a fast machine" },
+  { ...QWEN35_08B, note: "for most laptops and phones" },
+  { ...QWEN35_2B, note: "smarter, needs a fast machine" },
 ];
-
-export function hasWebGPU() {
-  return typeof navigator !== "undefined" && !!navigator.gpu;
-}
 
 export class LlmDecider {
   constructor(model, parallel = CONFIG.llmParallel) {
@@ -57,17 +39,12 @@ export class LlmDecider {
   textBusy() { return this.pending > this.parallel * 2; }
 
   async load(onProgress) {
-    this.wllama = new Wllama(WasmFromCDN, { logger: LoggerWithoutDebug, parallelDownloads: 3 });
-    const params = {
+    this.wllama = await loadModel(this.model, {
       n_ctx: CONFIG.llmContext,
       n_parallel: this.parallel,
       reasoning: false,          // Qwen3.5 thinks by default; a decision is a few tokens
       cache_idle_slots: true,
-    };
-    await this.wllama.loadModelFromHF(
-      { repo: this.model.repo, file: this.model.file },
-      { ...params, progressCallback: ({ loaded, total }) => onProgress && onProgress(loaded, total) },
-    );
+    }, onProgress);
     const multi = this.wllama.isMultithread();
     const gpu = hasWebGPU();
     this.backend = gpu ? "WebGPU" : multi ? "CPU, multi-thread" : "CPU, single thread";

@@ -1,20 +1,11 @@
 // Start screen: choose which mind drives the castaways, download it, report progress.
 
-import { CacheManager } from "@wllama/wllama";
+import { cachedFiles, isCached } from "../../../shared/llm.js";
 import { MODELS, LlmDecider, hasWebGPU } from "./llm.js";
 import { StubDecider } from "./decider.js";
 
 const KEY = "island:model";
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-
-async function cachedFiles() {
-  try {
-    const list = await new CacheManager().list();
-    return list.map((e) => (e.metadata && e.metadata.originalURL) || e.name || "");
-  } catch {
-    return [];
-  }
-}
 
 function remembered() {
   try { return localStorage.getItem(KEY); } catch { return null; }
@@ -37,15 +28,15 @@ export function pickDecider(root, preset) {
     const known = MODELS.some((m) => m.id === last) ? last : null;
     const suggest = known || (gpu || threads >= 8 ? MODELS[1].id : MODELS[0].id);
 
-    const cards = MODELS.map((m) => {
-      const isCached = cached.some((u) => u.includes(m.file));
+    const cards = (await Promise.all(MODELS.map(async (m) => {
+      const cachedHere = await isCached(m, cached);
       const needMB = m.sizeMB;
       return `<button class="model ${m.id === suggest ? "suggested" : ""}" data-id="${m.id}">
         <b>${esc(m.name)}</b>
-        <span>${isCached ? "downloaded, loads in seconds" : `${needMB} MB download, once`}</span>
+        <span>${cachedHere ? "downloaded, loads in seconds" : `${needMB} MB download, once`}</span>
         <small>${esc(m.note)}</small>
       </button>`;
-    }).join("");
+    }))).join("");
 
     root.innerHTML = `
       <div class="picker-box">
