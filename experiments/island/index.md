@@ -5,6 +5,9 @@ description: "A tiny island where every castaway is steered by a small LLM runni
 tags: ["simulation", "llm", "agents", "wasm", "webgpu"]
 popularity: 0
 aspect: "16/10"
+# Screenshot for thumb.png (npm run shot -- island): no-download stub mind, 60 s of play.
+thumbQuery: "?model=stub&seed=reef-1234&sims=10"
+thumbWait: 60
 intro: |
   Every castaway on this island is steered by **Qwen3.5**, a small language model that runs **in your browser**.
 

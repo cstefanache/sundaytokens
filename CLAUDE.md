@@ -28,6 +28,7 @@ npm install                                  # once
 npm run new -- falling-sand "Falling Sand"   # dated next Sunday
 # hack in experiments/falling-sand/dev/
 npm run build -- falling-sand                # dev -> prod (minified)
+npm run shot -- falling-sand                 # prod -> thumb.png (headless Chrome)
 npm run dev                                  # preview at localhost:1313, shows future-dated work
 git add . && git commit -m "Falling Sand" && git push
 ```
@@ -43,7 +44,16 @@ highest `popularity` in front matter (not counting the ones already shown).
 
 ## Publishing a new experiment
 
-Every time a new experiment is published (or merged into main to go live), update README.md:
+Every time a new experiment is published, take a screenshot of it as its thumbnail:
+run `npm run build -- <slug>`, then `npm run shot -- <slug>`, which writes
+`experiments/<slug>/thumb.png` (1280x800, the 16:10 the cards use). If the experiment needs
+URL options to show something worth seeing without user input (a stub model, a seed, more
+sims), put them in its front matter as `thumbQuery` and `thumbWait` (seconds of play before
+the shot). Look at the PNG before committing; if it shows a loading screen or an empty
+canvas, raise `thumbWait` or change `thumbQuery`. If the experiment already has another
+`thumb.*`, ask before replacing it.
+
+Also update README.md (whenever a new experiment is published or merged into main to go live):
 add an entry at the top of the **Experiments** section, newest first, in this form:
 
 ```
