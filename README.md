@@ -3,61 +3,38 @@
 Leftover AI tokens from the week → one small JavaScript experiment, published every Sunday at
 [sundaytokens.com](https://sundaytokens.com). Static site built with Hugo, deployed by GitHub Actions.
 
-## Layout
+## About me
 
-```
-experiments/<slug>/
-  index.md     page: title, date, description, tags, popularity, aspect, motivation, intro;
-               the body becomes the "How to play" tab, motivation goes on the Story tab,
-               intro (optional) is shown over the game on the first visit
-  thumb.png    thumbnail (png/jpg/webp/svg), optional
-  story.md     optional, Story tab (background, history, what you learned), after the motivation
-  source/      optional, adds a Source tab: code files are highlighted, *.md files are shown as text
-  prompts.md   optional, adds a Prompts tab (the prompts used to build it)
-  dev/         source, never published
-  prod/        minified build, served at /experiments/<slug>/prod/ and shown in an iframe
-content/       about page, archive intro
-layouts/       templates (home, experiment page, archive with search)
-assets/css/    the retro theme
-```
+I'm Cornel Stefanache, and I make these experiments. I love hearing from people who play
+them: if you have an idea for a future Sunday, found a bug, or just want to say hi, write to me.
 
-## Weekly routine
+- Email: [cornel.stefanache@gmail.com](mailto:cornel.stefanache@gmail.com)
+- GitHub: [cstefanache](https://github.com/cstefanache)
 
-```bash
-npm install                                  # once
-npm run new -- falling-sand "Falling Sand"   # dated next Sunday
-# hack in experiments/falling-sand/dev/
-npm run build -- falling-sand                # dev -> prod (minified)
-npm run dev                                  # preview at localhost:1313, shows future-dated work
-git add . && git commit -m "Falling Sand" && git push
-```
+## Why
 
-Experiments dated in the future stay hidden. The workflow rebuilds every Sunday at 00:05 UTC,
-so you can push on Wednesday and it appears on Sunday by itself.
+During the week I use AI for real work, and some of the tokens I pay for go unused. Sunday Tokens
+spends them on something small and playful: one self-contained experiment a week (a simulation, a
+game, a visual toy) that runs entirely in the browser. Each one is a quick test of an idea, made to
+be finished in a weekend and played with in a few minutes, with the source and the story of how it
+was made published next to it.
 
-**Home page:** the newest experiment plays at the top with the same tabs as its page, then the 3 before it, then the 3 with the
-highest `popularity` in front matter (not counting the ones already shown).
+## Experiments
 
-**Custom build:** if `dev/` has its own `package.json` with a `build` script (Vite, etc.),
-`npm run build` runs that instead; make it output to `../prod`.
+Newest first. Each entry is a short note of what came out that Sunday.
 
-## Hosting setup (once)
+### 2026-12-13: Island of Small Minds ([play](https://sundaytokens.com/experiments/island/))
 
-1. GitHub → this repo → **Settings → Pages → Source: GitHub Actions**.
-2. Same page → **Custom domain:** `sundaytokens.com` → Save. After DNS works, tick **Enforce HTTPS**.
-3. At your domain registrar, DNS records:
+A small island with scarce water, slow-growing food and almost no flint, where every castaway is
+steered by Qwen3.5 (2B or 0.8B) running in the browser through llama.cpp compiled to WebAssembly.
+Castaways forage, set up camps, form bands and pacts, lie, steal and raid, write a diary each night,
+and the model writes a chapter of the island's story at each dawn. You can inspect every decision
+with the model's probability for each option, ask a castaway why it did something, or whisper a
+thought into its head. The island is saved in your browser and the seed in the URL lets you share it.
 
-   | Type  | Host | Value |
-   |-------|------|-------|
-   | A     | @    | 185.199.108.153 |
-   | A     | @    | 185.199.109.153 |
-   | A     | @    | 185.199.110.153 |
-   | A     | @    | 185.199.111.153 |
-   | AAAA  | @    | 2606:50c0:8000::153 |
-   | AAAA  | @    | 2606:50c0:8001::153 |
-   | AAAA  | @    | 2606:50c0:8002::153 |
-   | AAAA  | @    | 2606:50c0:8003::153 |
-   | CNAME | www  | cstefanache.github.io |
+### 2026-12-04: Sandie4K ([play](https://sundaytokens.com/experiments/sandie4k/))
 
-4. Recommended: GitHub → your profile **Settings → Pages → Add a verified domain** to stop anyone
-   else's repo from claiming `sundaytokens.com`.
+My 2011 Java4K entry, ported to JavaScript. Guide falling sand from the blue spout into the red
+goal using a limited number of lines and fans. There is no physics engine: each grain reads the
+colours of the pixels around it, and anything that isn't white is a wall. Comes in two looks,
+Classic and Remastered.

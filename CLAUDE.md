@@ -1,0 +1,57 @@
+# Sunday Tokens
+
+Hugo site with one small browser experiment published every Sunday. README.md is for readers
+(about, why, experiments); the build notes live here.
+
+## Layout
+
+```
+experiments/<slug>/
+  index.md     page: title, date, description, tags, popularity, aspect, motivation, intro;
+               the body becomes the "How to play" tab, motivation goes on the Story tab,
+               intro (optional) is shown over the game on the first visit
+  thumb.png    thumbnail (png/jpg/webp/svg), optional
+  story.md     optional, Story tab (background, history, what you learned), after the motivation
+  source/      optional, adds a Source tab: code files are highlighted, *.md files are shown as text
+  prompts.md   optional, adds a Prompts tab (the prompts used to build it)
+  dev/         source, never published
+  prod/        minified build, served at /experiments/<slug>/prod/ and shown in an iframe
+content/       about page, archive intro
+layouts/       templates (home, experiment page, archive with search)
+assets/css/    the retro theme
+```
+
+## Weekly routine
+
+```bash
+npm install                                  # once
+npm run new -- falling-sand "Falling Sand"   # dated next Sunday
+# hack in experiments/falling-sand/dev/
+npm run build -- falling-sand                # dev -> prod (minified)
+npm run dev                                  # preview at localhost:1313, shows future-dated work
+git add . && git commit -m "Falling Sand" && git push
+```
+
+Experiments dated in the future stay hidden. The workflow rebuilds every Sunday at 00:05 UTC,
+so you can push on Wednesday and it appears on Sunday by itself.
+
+**Home page:** the newest experiment plays at the top with the same tabs as its page, then the 3 before it, then the 3 with the
+highest `popularity` in front matter (not counting the ones already shown).
+
+**Custom build:** if `dev/` has its own `package.json` with a `build` script (Vite, etc.),
+`npm run build` runs that instead; make it output to `../prod`.
+
+## Publishing a new experiment
+
+Every time a new experiment is published (or merged into main to go live), update README.md:
+add an entry at the top of the **Experiments** section, newest first, in this form:
+
+```
+### YYYY-MM-DD: Title ([play](https://sundaytokens.com/experiments/<slug>/))
+
+A short paragraph (3-5 sentences) like a release note: what it is, what you can do in it, and
+the interesting idea or technique behind it. Take the facts from the experiment's index.md and
+story.md; don't invent features.
+```
+
+The date is the experiment's `date` from its front matter.
