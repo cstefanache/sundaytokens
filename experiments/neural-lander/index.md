@@ -38,8 +38,9 @@ reasoning and up to four lines, each a move number (`M2`) or a `name = value`. B
 answer is used, the page flies it on the same courses in the background; if it wouldn't raise
 the reward, the model sees what it would score, per flight and per line, and tries again. Lines
 that write a weight's current value, or repeat a change that lowered the reward before, are
-refused and it is asked again. The weights are kept from crash to crash, and in your browser between
-visits.
+refused and it is asked again. When every flight of a round lands, the model isn't asked and
+the weights stay as they are. The weights are kept from crash to crash, and in your browser
+between visits.
 
 - **Network** draws every weight: green positive, pink negative, thicker is stronger, amber is
   what the last edit touched. Hover a line to see its name and value, a neuron to see its
@@ -75,6 +76,11 @@ visits.
     courses and scores compare fairly.
   - **Start over**: a fresh run from round 1, with new random weights and new courses. Past
     models stay saved.
+  - **Share with other players**: **download file** saves this run's settings, its landing
+    courses and its best weights (and your prompts, if you rewrote them) as a `.json` file;
+    **copy link** puts the same in a link. **load file…**, or opening a shared link, starts a
+    new run from those weights on those courses, so you can watch them, keep training them
+    with your own editor, or try to beat their score.
 - **Play** lists past models: the best network of every training run, saved in this browser as
   soon as it sets a best round. Pick one to watch it fly a newly made level every flight, with
   nothing editing it, and a running count of landings. **Back to training** carries on where

@@ -26,11 +26,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 #stage { position: fixed; left: 0; top: var(--hud); right: var(--side); bottom: 0; }
 #game { width: 100%; height: 100%; display: block; }
 
-#overlay { position: absolute; left: 12px; right: 12px; bottom: 12px; max-height: 55%; overflow: auto; background: rgba(12, 11, 9, 0.92); border: 1px solid var(--amber); padding: 8px 10px; }
+/* Top right, beside the flight readout: while the editor thinks, the last flight has ended on
+   the ground (or off screen), so the top of the sky is the part with nothing to see. */
+#overlay { position: absolute; left: 190px; right: 12px; top: 10px; max-height: 42%; overflow: auto; background: rgba(12, 11, 9, 0.92); border: 1px solid var(--amber); padding: 8px 10px; }
 #overlay .who { color: var(--amber); }
 #overlay .bar { height: 4px; background: #2a2720; margin: 6px 0; }
 #overlay .bar i { display: block; height: 100%; background: var(--amber); width: 0; }
 #overlay pre { margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); }
+@media (max-width: 760px) { #overlay { left: 10px; right: 10px; top: 96px; max-height: 38%; } }
 
 #side { position: fixed; top: var(--hud); right: 0; bottom: 0; width: var(--side); background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .box { padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -97,6 +100,12 @@ dialog input:not([type=checkbox]) { font: inherit; background: #0c0b09; color: v
 dialog .row { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 dialog .spacer { flex: 1; }
 dialog .primary { border-color: var(--amber); }
+dialog fieldset.share { border: 1px solid var(--line); margin: 12px 0 0; padding: 6px 10px 8px; }
+dialog fieldset.share legend { color: var(--amber); padding: 0 4px; }
+dialog fieldset.share small { display: block; color: var(--dim); }
+dialog fieldset.share .row { margin-top: 8px; }
+#share-msg:empty { display: none; }
+#share-msg { margin-top: 6px; color: var(--ink) !important; }
 code { color: var(--amber); }
 dialog#prompts { width: min(920px, 96vw); max-height: 94vh; }
 #prompts .hint { color: var(--dim); margin: 0 0 6px; }

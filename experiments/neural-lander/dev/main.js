@@ -2,7 +2,7 @@
 // model reads how the flights went and rewrites a few weights.
 // The weights are kept from crash to crash and between visits (localStorage).
 
-import { Net, parseHidden, fmt, INPUTS, OUTPUTS } from "./net.js";
+import { Net, fmt, INPUTS, OUTPUTS } from "./net.js";
 import { Flight, makeScenario, rng, WORLD } from "./lander.js";
 import { rewardTest, pairTest, testEdit } from "./probe.js";
 import { EDITORS, QwenEditor, hasWebGPU, buildPrompt, topMoves } from "./editor.js";
@@ -11,6 +11,7 @@ import { DEFAULT_PROMPTS, PLACEHOLDERS, loadPrompts, savePrompts, isDefault } fr
 import { drawGame, drawNet, drawChart, hitNet } from "./render.js";
 import { cachedFiles, isCached } from "../../../shared/llm.js";
 import { loadModels, recordBest, deleteModel } from "./models.js";
+import { cleanCfg, makeShare, readShare, shareLink, fromLink } from "./share.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
@@ -97,12 +98,20 @@ function startRound() {
   const scenarios = Array.from({ length: S.cfg.perRound }, (_, k) => makeScenario(base + k));
   R = { scenarios, flights: [], cur: new Flight(scenarios[0]), from: S.flightNo };
   phase = "flying";
+  hideOverlay(); // the editor's answer box would otherwise stay over the whole round
 }
 
 const shownRound = () => (phase === "flying" ? S.round : S.round - 1);
 
 function tick() {
   if (performance.now() < holdUntil) return false;
+  // A finished flight waits on screen for the next one. frame() swaps them by the frame's
+  // timestamp, which runs a little behind performance.now(): without this the finished flight
+  // was stepped again and counted twice, and the round's last flight was never flown.
+  if (R.cur.result) {
+    if (!R.next) return false;
+    R.cur = R.next; R.next = null;
+  }
   const f = R.cur;
   f.step(net);
   if (!f.result) return true;
@@ -173,6 +182,18 @@ function promptCtx(flights, round, p) {
 
 async function askEditor(flights, avg, round) {
   if (!editor && !editorLoading) { startRound(); return; } // nobody edits: fly the same weights again
+  // Every flight landed: there is nothing left to fix, so the editor isn't asked and the
+  // weights stay as they are. With new courses every round it is asked again after a miss.
+  if (flights.every((f) => f.result.outcome === "landed")) {
+    const last = S.history[S.history.length - 1];
+    if (!last || !last.solved) {
+      S.history.push({ round, solved: true, edits: [], before: avg, after: null, note: `every flight landed (avg ${avg.toFixed(0)}), so the weights are left alone` });
+      save();
+      renderLog();
+    }
+    startRound();
+    return;
+  }
   if (!editor) {
     phase = "waiting";
     R.waiting = { flights, avg, round };
@@ -432,7 +453,7 @@ function renderLog() {
   }
   if (!entries.length && !live) html += `<p class="hint">No edits yet. After each round of ${S.cfg.perRound} flights the editor rewrites a few weights; every edit shows up here with what happened next.</p>`;
   for (const h of entries) {
-    if (h.reset) { html += `<div class="entry"><div class="eh"><b>Round ${h.round}</b><small>${esc(h.note)}</small></div></div>`; continue; }
+    if (h.reset || h.solved) { html += `<div class="entry${h.solved ? " better" : ""}"><div class="eh"><b>Round ${h.round}</b><small>${esc(h.note)}</small></div></div>`; continue; }
     const delta = h.after == null ? "" : h.after - h.before;
     const cls = h.after == null ? "" : delta > 1 ? "better" : delta < -1 ? "worse" : "";
     const dtxt = !h.edits.length ? `<span class="delta">avg ${h.before.toFixed(0)} · no change</span>`
@@ -512,6 +533,7 @@ $("#settings-btn").onclick = () => {
   f.maxStep.value = S.cfg.maxStep;
   f.revert.checked = S.cfg.revert;
   f.vary.checked = S.cfg.vary;
+  shareMsg("");
   dlg.showModal();
 };
 
@@ -519,17 +541,12 @@ dlg.addEventListener("close", () => {
   const f = dlg.querySelector("form");
   const v = dlg.returnValue;
   if (v === "apply") {
-    const hidden = parseHidden(f.hidden.value);
-    if (!hidden) { alert("Hidden layers: 1 to 3 numbers between 2 and 12, like 8 or 10,6."); return; }
-    const cfg = {
-      hidden,
-      perRound: clampInt(f.perRound.value, 1, 10, 3),
-      maxEdits: clampInt(f.maxEdits.value, 1, 12, 4),
-      maxStep: Math.max(0, Math.min(8, Number(f.maxStep.value) || 0)),
-      v: 2,
-      revert: f.revert.checked,
-      vary: f.vary.checked,
-    };
+    const cfg = cleanCfg({
+      hidden: f.hidden.value, perRound: f.perRound.value, maxEdits: f.maxEdits.value, maxStep: f.maxStep.value,
+      revert: f.revert.checked, vary: f.vary.checked,
+    });
+    if (!cfg) { alert("Hidden layers: 1 to 3 numbers between 2 and 12, like 8 or 10,6."); return; }
+    const hidden = cfg.hidden;
     if (hidden.join() !== S.cfg.hidden.join()) {
       if (!confirm("A new shape means a new network with random weights and an empty history. Go ahead?")) return;
       restart(freshState(cfg));
@@ -544,6 +561,89 @@ dlg.addEventListener("close", () => {
     restart(freshState(S.cfg));
   }
 });
+
+// --- sharing ---------------------------------------------------------------------------
+// A run's settings, courses and best weights, as a file or a link (share.js).
+
+function currentShare() {
+  const r = S.best ? S.rounds.find((x) => x.round === S.best.round) : null;
+  return makeShare({
+    cfg: S.cfg, levels: S.levels, net: S.best ? S.best.net : net.toJSON(),
+    avg: S.best ? S.best.avg : null, landed: r ? r.landed : 0, n: r ? r.n : S.cfg.perRound, round: S.best ? S.best.round : null,
+    editor: (S.history.findLast((h) => h.editor) || {}).editor,
+    prompts: isDefault(prompts) ? null : prompts,
+  });
+}
+
+const shareMsg = (t) => { $("#share-msg").textContent = t; };
+const shareName = () => `neural-lander-${S.cfg.hidden.join("x")}${S.best ? `-avg${Math.round(S.best.avg)}` : ""}.json`;
+
+// Start a new run from shared weights, on the shared courses.
+function loadShared(o, from) {
+  const sh = readShare(o);
+  const st = freshState(sh.cfg, sh.levels ?? randomSeed());
+  st.net = sh.net;
+  const sc = sh.score && sh.score.avg != null ? ` (avg ${sh.score.avg}, landed ${sh.score.landed}/${sh.score.n}${sh.score.editor ? `, by ${sh.score.editor}` : ""})` : "";
+  st.history.push({ round: 1, reset: true, edits: [], note: `loaded shared weights from ${from}${sc}${sh.prompts ? ", with their prompts" : ""}` });
+  if (sh.prompts) { prompts = sh.prompts; savePrompts(prompts); markPromptsBtn(); }
+  restart(st);
+}
+
+$("#share-file").onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(currentShare(), null, 1)], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: shareName() });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  shareMsg(`Saved ${shareName()}${S.best ? "" : " (no best round yet, so the current weights)"}.`);
+};
+$("#share-link").onclick = async () => {
+  let link;
+  try {
+    link = await shareLink(currentShare(), location.href.split("#")[0].split("?")[0]);
+    await navigator.clipboard.writeText(link);
+    shareMsg(`Link copied (${(link.length / 1024).toFixed(1)} KB). Whoever opens it starts from these weights.`);
+  } catch (e) {
+    if (!link) { shareMsg(`Couldn't make the link: ${e.message || e}`); return; }
+    // No clipboard (not allowed, or not focused): show the link to copy by hand.
+    shareMsg("Copy this link:");
+    const box = Object.assign(document.createElement("input"), { value: link, readOnly: true });
+    box.style.width = "100%";
+    $("#share-msg").append(box);
+    box.focus();
+    box.select();
+  }
+};
+$("#share-load").onclick = () => $("#share-input").click();
+$("#share-input").onchange = async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  try {
+    const o = JSON.parse(await file.text());
+    readShare(o); // check it before asking
+    if (!confirm(`Start a new run from the weights in ${file.name}? This run's best is already kept in Play.`)) return;
+    loadShared(o, file.name);
+    dlg.close();
+  } catch (e) {
+    shareMsg(`Couldn't load ${file.name}: ${e instanceof SyntaxError ? "it isn't JSON." : e.message}`);
+  }
+};
+
+// Opened from a shared link: load it, then take it out of the address bar so a reload doesn't
+// start over again.
+async function openSharedLink() {
+  if (!location.hash.startsWith("#share=")) return;
+  const hash = location.hash;
+  history.replaceState(null, "", location.href.split("#")[0]);
+  try {
+    const o = await fromLink(hash);
+    readShare(o);
+    if (S.round > 1 && !confirm("Start a new run from the shared weights in this link? Your current run's best is already kept in Play.")) return;
+    loadShared(o, "a link");
+  } catch (e) {
+    alert(`Couldn't load the shared link: ${e.message || e}`);
+  }
+}
 
 // --- prompt editor ---------------------------------------------------------------------
 
@@ -619,7 +719,6 @@ function restart(state) {
   startRound();
 }
 
-const clampInt = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 
 // --- play: fly a past model, no editing ------------------------------------------------
 
@@ -666,6 +765,10 @@ function stopPlay() {
 
 function playTick() {
   if (performance.now() < holdUntil) return false;
+  if (play.cur.result) { // see tick()
+    if (!play.next) return false;
+    play.cur = play.next; play.next = null;
+  }
   const f = play.cur;
   f.step(play.net);
   if (!f.result) return true;
@@ -792,6 +895,8 @@ requestAnimationFrame(onFrame);
 // Animation frames stop in a background tab (and crawl in headless Chrome); keep flying anyway.
 setInterval(() => { if (performance.now() - lastFrame > 100) frame(performance.now()); }, 50);
 
+openSharedLink();
+addEventListener("hashchange", openSharedLink);
 const preset = params.get("editor");
 // ?editor=none: nobody edits and no picker (for the thumbnail).
 if (preset === "none") { /* just fly */ }

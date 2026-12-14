@@ -121,6 +121,10 @@ test (`M3`, applied exactly as tested) or a `name = value`. A grammar built from
 own weight names and the listed move numbers constrains the answer, so it can only name weights
 and moves that exist and write numbers between -4 and 4. Everything else stays as it was.
 
+When every flight of a round lands, the model isn't asked at all: there is nothing left to fix,
+and on the same courses any edit could only lose a landing or some fuel. With new courses every
+round it is asked again after the first miss.
+
 ### Keeping the best, and playing it
 
 **Keep the best weights** (on by default) rolls a worse round back to the best weights so far.
@@ -129,6 +133,11 @@ Off, the editor lives with its mistakes, which is the harder test.
 The best network of every training run is saved in the browser as soon as it sets a best
 round. **Play** flies one of them with nothing editing it, on a newly made level every flight,
 so you see whether it learned to land or only learned three courses.
+
+A run can be shared from **Settings**: a `.json` file or a link with its settings, its landing
+courses (one seed), its best weights and the prompts if they were rewritten. The link holds the
+same JSON, deflated and base64-encoded after `#share=`, so it never reaches a server; 74
+weights make a link of about half a kilobyte. Loading one starts a new run from those weights.
 
 ## First notes
 
