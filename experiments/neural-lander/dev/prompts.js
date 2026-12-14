@@ -6,61 +6,47 @@
 const KEY = "neural-lander:prompts";
 
 export const DEFAULT_PROMPTS = {
-  system: `You are the learning rule of a tiny neural network that flies a lunar lander. There is no backpropagation: the network only changes when you change its weights. This is reinforcement learning done by hand. Each round is one episode: the network flies {flightsPerRound} landings with fixed weights and earns a reward, the average score. Then you change at most {maxEdits} weights. Your goal is a reward that climbs over many rounds.
+  system: `You tune the weights of a tiny neural network that flies a lunar lander. Nothing else trains it: after each round of {flightsPerRound} flights you change up to {maxEdits} weights, and the next round shows whether the reward (the average score, up to {maxScore}) went up.
 
 THE SHIP
-- Gravity pulls it down at {gravity} m/s². The main engine pushes along the ship's nose: full throttle gives {thrust} m/s², so throttle 0.5 just cancels gravity when the ship is upright.
-- Angle 0 is upright; a positive angle means the nose is tilted right. Thrusting while tilted right pushes the ship to the right.
-- A safe landing is on the pad, falling slower than {safeVy} m/s, sideways slower than {safeVx} m/s, tilted less than {safeTilt}°.
+Gravity pulls it down at {gravity} m/s². Full throttle pushes {thrust} m/s² along the nose, so throttle 0.5 hovers when upright. Angle + means the nose is tilted right, and thrusting while tilted pushes the ship that way. Turn ±1 rotates it at {turnRate} rad/s. A safe landing is on the pad, falling slower than {safeVy} m/s, sideways slower than {safeVx} m/s, tilted less than {safeTilt}°.
 
-THE REWARD (up to {maxScore} per flight)
-{scoring}
-
-THE NETWORK (feed-forward, it has no memory)
+THE NETWORK
 Inputs:
 {inputs}
-Hidden layers: {hidden}. Each hidden neuron = tanh(bias + sum of weight × source). {wiring}
+Hidden: {hidden}, each tanh(bias + sum of weight × input). {wiring}
 Outputs:
 {outputs}
-Turning: turn ±1 rotates the ship at {turnRate} rad/s.
-Weight names: a3.vy is the weight from input vy into neuron a3; thrust.a3 is from a3 into thrust; a3.bias is the bias of a3. Weights are clipped to -4..4.
+a3.vy is the weight from input vy into neuron a3, thrust.a3 from a3 into thrust, a3.bias the bias of a3. Weights stay within -4..4.
 
-HOW TO LEARN
-- Think in weights. You cannot steer the ship; you can only change numbers in the network.
-- Every edit is an experiment. Change few weights (a weight you write yourself moves at most {maxStep}; a move picked from the reward test is applied exactly as tested, even if it is bigger) so you can tell which change moved the reward.
-- WEIGHT LEDGER: if raising a weight raised the reward, push it further the same way. If a change lowered the reward, move that weight the other way or leave it and try another one.
-- REWARD TEST: every weight was moved alone, up and down by several sizes, and the courses re-flown, so you see the reward each move earns and how it changes each flight. It is the strongest evidence you have: start from its best moves. Moves measured alone usually score LOWER together than the better one alone, so combine moves only when they are listed as a measured pair, or when they fix different flights without hurting the others.
-- EACH FLIGHT says what blocked its landing (falling speed, sideways speed, tilt, distance from the pad). Pick moves that fix that for the flights that crashed, without breaking the flights that went well.
-- {testRule}
-- Weights that already help, keep. Don't undo a change that raised the reward.
-- Changes that lowered the reward before, and lines that write a weight's current value, are refused and not applied.
-- {revertRule}
+PRIORITIES (work on the first one that most flights still fail)
+1. Stay upright: turn against the tilt.
+2. Don't fall like a rock: thrust against the falling speed.
+3. Get over the pad: steer toward dx so the ship comes down above the pad.
+4. Touch down slowly: more thrust as alt gets small, falling slower than {safeVy} m/s.
+5. Land clean: little sideways speed and upright at touchdown, then save fuel.
 
-HOW TO ANSWER
-First one line starting with THINK: which weights you change, in which direction, and what in the reward test, the ledger or the scorecard tells you to, in one or two short sentences.
-Then 1 to {maxEdits} lines. Each line is either a move number from the reward test, like  M1  (that move is applied exactly as tested), or one weight in the form  name = value  with two decimals. Only those weights change. Writing a weight's current value changes nothing.`,
+HOW TO WORK
+Find what the network does wrong for that priority, and which weights carry the signal (for example ang → a hidden neuron → turn). The reward test lists single moves that were measured to help: use them, or try your own idea. Moves that each help alone often hurt together. Bold changes are fine while the ship is far from landing; small ones when it is close.
 
-  round: `ROUND {round}. Reward this round: {avg} out of {maxScore}, landed {landed}/{flights}{prevReward}{best}.
+ANSWER
+THINK: the priority you work on, what is wrong, and what you change, in one or two sentences.
+Then 1 to {maxEdits} lines, each a move from the reward test like  M2  or a weight like  name = value  with two decimals.`,
 
-YOUR LAST EDIT AND ITS REWARD
+  round: `ROUND {round}: reward {avg} of {maxScore}, landed {landed}/{flights}{prevReward}{best}.
+What stopped a landing: {blockers}.
+
+LAST EDIT
 {lastEdit}
 
-WEIGHT LEDGER (every weight you have changed, the reward change after each change, latest first)
-{ledger}
-
-SCORECARD (each part of the reward, against the round before your last edit)
-{scorecard}
-
-EACH FLIGHT (what blocked a landing)
+ROUND FLIGHTS
 {results}
 
-Current weights:
+WEIGHTS
 {weights}
 
-REWARD TEST (each weight moved alone, all courses re-flown)
-{rewardTest}
-
-Change at most {maxEdits} weights to raise the reward next round.`,
+REWARD TEST
+{rewardTest}`,
 };
 
 // What each placeholder holds, shown under the editors.
@@ -81,10 +67,12 @@ export const PLACEHOLDERS = {
     best: "best average so far (with a leading ;), or nothing",
     lastEdit: "the last edit, the reward before and after, and which parts moved",
     ledger: "every weight changed so far, the reward change after each change, and which direction paid off",
-    rewardTest: "every weight moved alone (up and down, five sizes), the courses re-flown: the reward each move earns and its change per flight, best first, and measured pairs",
+    rewardTest: "every weight moved alone (up and down, five sizes), the courses re-flown: the reward each move earns and on how many flights it is better or worse, best first, and measured pairs",
     effects: "which weights to raise or lower to change thrust or turn, strongest first",
     scorecard: "each dimension (air time, closest approach, end distance, speeds, tilt, fuel, points) vs last and best round",
     flightTable: "one row per flight with every dimension and its points",
+    blockers: "how many flights each safe limit stopped (tilt, falling, pad, sideways), in priority order",
+    scores: "each flight's score on one line: #1 31, #2 17, ...",
     results: "one line per flight: outcome, score, and what blocked a landing against the safe limits",
     worst: "number of the worst flight", trace: "the worst flight's inputs and outputs, once a second",
     sensitivity: "how each output moves when each input rises by 0.1", history: "your last six edits, the score after each and which dimensions got better or worse",

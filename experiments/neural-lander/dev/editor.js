@@ -10,7 +10,7 @@ import { QWEN35_08B, QWEN35_2B, hasWebGPU, loadModel } from "../../../shared/llm
 import { INPUTS, OUTPUTS, fmt } from "./net.js";
 import { WORLD, SCORE, MAX_SCORE, deg } from "./lander.js";
 import { DEFAULT_PROMPTS, fill } from "./prompts.js";
-import { roundStats, scorecard, summary, flightTable, assessFlight } from "./scoring.js";
+import { roundStats, scorecard, summary, flightTable, assessFlight, blockers } from "./scoring.js";
 
 export { hasWebGPU };
 
@@ -105,29 +105,29 @@ function ledgerText(history, net, limit = 14) {
 // and the reward that line earned when the courses were re-flown with it alone.
 // One line per weight: the move of any size that earned the most (or lost the most).
 const firstPer = (list) => list.filter((m, k) => list.findIndex((x) => x.name === m.name) === k);
-// The numbered moves M1..Mn the model can pick by number.
-export const topMoves = (t, limit = 10) => (t ? firstPer(t.moves.filter((m) => m.gain > 0.05)).slice(0, limit) : []);
+// The numbered moves M1..Mn the model can pick by number: the five best, one per weight.
+export const PICKS = 5;
+export const topMoves = (t, limit = PICKS) => (t ? firstPer(t.moves.filter((m) => m.gain > 0.05)).slice(0, limit) : []);
 
 // Per flight, how a move changes each course's score: "#1 +80 #2 +5 #3 -12". Only when
 // there is more than one flight; a move that raises the average can still break a flight.
-const perFlight = (scores, base) => scores.length > 1
-  ? ` [${scores.map((v, k) => `#${k + 1} ${signed(v - base[k], 0)}`).join(" ")}]` : "";
+const perFlight = (scores, base) => {
+  if (scores.length < 2) return "";
+  const up = scores.filter((v, k) => v > base[k] + 0.5).length, down = scores.filter((v, k) => v < base[k] - 0.5).length;
+  return `, better on ${up} flights, worse on ${down}`;
+};
 
-export function rewardTestText(t, limit = 10) {
+export function rewardTestText(t, limit = PICKS) {
   if (!t) return "(not measured)";
   const line = (m, k) => `  ${k == null ? "   " : `M${k + 1}`.padEnd(3)} ${`${m.name} = ${m.to.toFixed(2)}`.padEnd(18)} (now ${fmt(m.from)}): reward ${m.avg.toFixed(1)} (${signed(m.gain)}), landed ${m.landed}/${t.n}${perFlight(m.scores, t.scores)}`;
   const up = topMoves(t, limit);
-  const down = firstPer(t.moves.filter((m) => m.gain < -0.05).reverse()).slice(0, 4);
   const pairs = (t.pairs || []).slice(0, 3);
   const big = Math.max(...t.sizes);
   return [
-    `The current weights score ${t.base.toFixed(1)} (landed ${t.landed}/${t.n}${t.n > 1 ? `; per flight ${t.scores.map((v, k) => `#${k + 1} ${v}`).join(", ")}` : ""}). Each line below moved ONE weight (by ${t.sizes.map((v) => v.toFixed(2)).join(", ")}, the best size kept) and re-flew the same ${t.n} courses. [#1 +5 …] is how each flight's score changed:`,
-    up.length ? `Moves that raise the reward, best first (write M1 to use M1, applied exactly as listed):\n${up.map((m, k) => line(m, k)).join("\n")}`
-      : `No single move of up to ${big.toFixed(2)} raises the reward. Try two weights together.`,
-    pairs.length ? `Pairs measured together that beat both moves alone (write both lines):\n${pairs.map((p) => `  M${p.a + 1} + M${p.b + 1}: reward ${p.avg.toFixed(1)} (${signed(p.gain)}), landed ${p.landed}/${t.n}${perFlight(p.scores, t.scores)}`).join("\n")}`
-      : up.length > 1 ? "No pair of the top moves beats both moves alone: one move at a time is the safe choice." : "",
-    down.length ? `Moves that lower it most:\n${down.map((m) => line(m)).join("\n")}` : "",
-    "Moves are measured alone. Two good moves together usually score LOWER than the better one alone, unless they are listed as a pair above.",
+    `Each move changed ONE weight and re-flew the same ${t.n} courses (now ${t.base.toFixed(1)}, landed ${t.landed}/${t.n}).`,
+    up.length ? up.map((m, k) => line(m, k)).join("\n")
+      : `No single move of up to ${big.toFixed(2)} raises the reward: try your own idea.`,
+    pairs.length ? `Measured together: ${pairs.map((p) => `M${p.a + 1} + M${p.b + 1} → ${p.avg.toFixed(1)} (${signed(p.gain)})`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -227,6 +227,8 @@ export function buildPrompt(ctx) {
     landed: res.filter((r) => r.outcome === "landed").length,
     best: best ? `; best average so far ${best.avg.toFixed(1)} in round ${best.round}` : "",
     results: res.map(resultLine).join("\n"),
+    blockers: blockers(res),
+    scores: res.map((r, k) => `#${k + 1} ${r.score}`).join(", "),
     scorecard: scorecard(stats, ctx.prevStats || null, bestShown && bestShown.stats, bestShown && bestShown.round)
       + (best && best.round === round ? "\nThis round is the best so far." : ""),
     flightTable: flightTable(res),
@@ -271,7 +273,7 @@ function grammarFor(net, maxEdits, picks = 0) {
   const edits = Array.from({ length: maxEdits }, (_, k) => (k === 0 ? "edit" : "edit?")).join(" ");
   return [
     `root ::= "THINK: " note "\\n" ${edits}`,
-    `note ::= [^\\n=]{8,240}`,
+    `note ::= [^\\n=]{8,400}`,
     picks ? `edit ::= (pick | name " = " num) "\\n"` : `edit ::= name " = " num "\\n"`,
     ...(picks ? [`pick ::= ${Array.from({ length: picks }, (_, k) => `"M${k + 1}"`).join(" | ")}`] : []),
     `name ::= ${alts.join(" | ")}`,
@@ -317,13 +319,17 @@ export class QwenEditor {
   // live: { state, text, read, total } updated as the prompt is read and the answer streams.
   async propose(ctx, live) {
     const { system, user } = buildPrompt(ctx);
+    // A retry (ctx.oneLine) may write a single line, sampled hotter: after a stack of moves
+    // failed, the 2B model kept answering with the same stack. The prompt itself is unchanged,
+    // so the cached prompt is reused and only the note at the end is read.
+    const lines = ctx.oneLine ? 1 : ctx.maxEdits;
     live.prompt = `${system}\n\n---\n\n${user}`;
     let content = "";
     await this.wllama.createChatCompletion({
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      max_tokens: 110 + ctx.maxEdits * 14,
-      temperature: 0.8, // some exploration: at 0.6 it kept retrying the same failed change
-      grammar: grammarFor(ctx.net, ctx.maxEdits, topMoves(ctx.rewardTest).length),
+      max_tokens: 150 + lines * 14, // a THINK line of up to 400 characters, then the edits
+      temperature: ctx.oneLine ? 1.0 : 0.8, // some exploration: at 0.6 it kept retrying the same failed change
+      grammar: grammarFor(ctx.net, lines, topMoves(ctx.rewardTest).length),
       cache_prompt: true,
       stream: true,
       return_progress: true,

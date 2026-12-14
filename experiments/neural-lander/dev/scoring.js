@@ -114,6 +114,22 @@ export function flightTable(results) {
 // limit 8); sideways 2.1 ok, tilt 4° ok". Averages over a round hide that one flight needs a
 // slower fall and another a different heading, and a small model reads one line per flight
 // better than a table.
+// One line for the whole round: how many flights each safe limit stopped, in the order of the
+// priorities (upright, fall, pad, side), so the model can see which step most flights fail.
+export function blockers(results) {
+  const n = results.length, count = (f) => results.filter(f).length;
+  const touched = (r) => r.outcome !== "landed" && r.outcome !== "lost" && r.outcome !== "timeout";
+  const parts = [
+    [count((r) => touched(r) && Math.abs(r.ang) > WORLD.safe.ang), `tilted over ${deg(WORLD.safe.ang)}°`],
+    [count((r) => touched(r) && -r.vy > WORLD.safe.vy), `falling faster than ${WORLD.safe.vy} m/s`],
+    [count((r) => touched(r) && Math.abs(r.off) > WORLD.padW / 2), "off the pad"],
+    [count((r) => touched(r) && Math.abs(r.vx) > WORLD.safe.vx), `sideways faster than ${WORLD.safe.vx} m/s`],
+    [count((r) => r.outcome === "lost"), "flew off the screen"],
+    [count((r) => r.outcome === "timeout"), "never touched down"],
+  ].filter(([c]) => c > 0).map(([c, t]) => `${t} ${c}/${n}`);
+  return parts.length ? parts.join(", ") : "nothing, every flight landed";
+}
+
 export function assessFlight(r, k) {
   const head = `#${k + 1} ${r.outcome}`;
   const end = `${r.t.toFixed(1)} s, score ${r.score}`;

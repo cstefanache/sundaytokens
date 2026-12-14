@@ -14,8 +14,9 @@ Classic rules: gravity of 10 m/s², a main engine along the nose that gives up t
 (so half throttle hovers), turning at up to 2 rad/s, a tank of fuel, and 40 seconds before a
 flight counts as hovering forever. A safe landing is on the pad, falling slower than 8 m/s,
 sliding slower than 5 m/s and tilted less than 15°. Each course is seeded: terrain, pad and
-start position. By default every round flies the same courses, so the score of one set of
-weights can be compared with the next.
+start position. By default every round flies new courses, so the network has to learn landing
+itself rather than ten known courses; switched off, every round flies the same courses and the
+score of one set of weights can be compared exactly with the next.
 
 ### The score
 
@@ -29,7 +30,7 @@ a worse one. Rewarding air time and the closest approach gives credit for stayin
 heading the right way long before the first landing.
 
 A total still hides what changed: an edit can bring the ship 100 m closer to the pad and make
-it fall twice as fast, and score the same. So the model reads a scorecard, one line per
+it fall twice as fast, and score the same. So the earlier prompts gave the model a scorecard (now `{scorecard}`), one line per
 dimension, each saying which way is better, the round's average, the points it earned, the
 value in the round before its last edit with BETTER or WORSE, and the best round's value:
 
@@ -61,40 +62,50 @@ After each round, **Qwen3.5** (2B, or 0.8B) runs in the browser through
 [wllama](https://github.com/ngxson/wllama), llama.cpp compiled to WebAssembly, on WebGPU when
 there is one. It shares the downloaded model with the other experiments on this site.
 
-The prompt frames the job as reinforcement learning done by hand. The model is the learning
-rule: each round is an episode, the average score is the reward, and an edit is an action
-whose reward shows up next round. Its prompt is about weights more than about the ship:
+The instructions are short: the ship, the network and its weight names, and a list of
+priorities to work through in order:
 
-- **its last edit and the reward it earned**: the weights it changed, the reward before and
-  after, and which parts of the reward moved;
-- **a weight ledger**: every weight it has changed, each change with the reward change that
-  followed (its own share when the answer was tested line by line, otherwise shared with the
-  other weights changed at the same time), a verdict ("raising it
-  has paid off", "lowering it has paid off", "no clear effect yet"), and a list of changes that
-  lowered the reward, with "don't repeat them";
+1. stay upright: turn against the tilt;
+2. don't fall like a rock: thrust against the falling speed;
+3. get over the pad: steer toward it so the ship comes down above it;
+4. touch down slowly: more thrust as the ground gets close;
+5. land clean: little sideways speed, upright, then save fuel.
+
+The model works out from the flights which one it is on. A ship that tumbles or drops at
+60 m/s can't steer to anything, so survival comes before the pad. The rest is left to it: the
+measured moves are offered as hints, and it can write its own values instead. The round report
+has:
+
+- **its last edit and the reward it earned**;
 - **a reward test**: before each prompt, the page re-flies the round's courses in the
   background with one weight moved on its own, up and down by five sizes (1.5, 1.0, 0.5, 0.2,
   0.05), for every weight. That is 74 weights × 10 moves × 10 flights (the default round), about a second, because
-  the courses are seeded and the physics has no noise. The prompt lists the ten best moves with
-  what each does to every flight, as
-  `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/3 [#1 -21 #2 -3 #3 +57]`,
-  the pairs of top moves that, flown together, beat both alone, and the four worst moves;
-- what blocked each flight's landing, against the safe limits ("#2 crashed on the pad: only
-  falling speed 10.4 m/s (limit 8) blocked a landing; sideways 0.8 ok, tilt 6° ok"), the
-  scorecard (see the score below), and the full weight table;
-- the physics and what every input and output means, with the sign conventions.
+  the courses are seeded and the physics has no noise. The prompt lists the five best moves
+  with how many flights each helps and hurts, as
+  `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/10, better on 6 flights, worse on 2`,
+  and the pairs of them that, flown together, beat both alone;
+- one line counting what stopped the landings, in the order of the priorities ("tilted over
+  15° 10/10, falling faster than 8 m/s 9/10, off the pad 6/10");
+- the full weight table.
 
-The instructions say: think in weights, make small experiments, start from the reward test's
-best moves, combine moves only when they were measured as a pair or fix different flights
-without hurting the others, push a weight further when it paid off, and move it back or try
-another when it didn't.
+The previous prompt was almost twice as long (9,400 characters against 5,500 with ten
+flights): it told the model how to learn step by step (push a weight that paid off further,
+combine only measured pairs, keep what helps) and added a weight ledger and a scorecard. The
+short one leaves the how to the model and gives it a goal order instead. The ledger and the
+scorecard are still there as `{ledger}` and `{scorecard}` for anyone's own prompt.
+
+The reward test says on how many flights each move helps and hurts instead of listing every
+flight's change, and one line counts what stopped the landings. The flights themselves stay in
+full under ROUND FLIGHTS: outcome, where it ended against the pad, time, score, and the speeds
+and tilt against the safe limits. A shorter `{scores}` (only each flight's score, on one line)
+is there for anyone's own prompt.
 
 By default it changes **at most 4 weights a round**. A weight it writes itself moves at most
-0.5; a bigger request is cut to 0.5 and marked with `*`. A move it picks from the reward test is
-applied exactly as measured, up to 1.5. **Keep the best weights** is on: a round that scores below the
-best round is undone. On the same courses every round, the best weights would fly exactly as
-before, so the model reads the best round's flights again instead of spending a round
-re-flying them. The sampling temperature is 0.8; at 0.6 it kept retrying the same failed
+1; a bigger request is cut to 1 and marked with `*`. A move it picks from the reward test is
+applied exactly as measured, up to 1.5. **Keep the best weights** is off by default, so the
+model lives with its mistakes. Switched on, a round that scores below the best round is undone;
+on the same courses every round, the best weights would fly exactly as before, so the model
+reads the best round's flights again instead of spending a round re-flying them. The sampling temperature is 0.8; at 0.6 it kept retrying the same failed
 change.
 
 Two kinds of line are refused in code, not just discouraged in the prompt: one that writes a
@@ -109,8 +120,17 @@ doesn't have to fly an answer to know its reward. It flies it in the background 
 lines together and each line left out in turn, which gives every line its own share of the
 reward. If the answer wouldn't raise the reward, the model reads what it would score, per
 flight and per line, and answers again; the prompt is the same up to that note, so a retry
-only reads the note. After three answers the best one is flown. The Edits list shows each
-line's share and the predicted average. With new courses every round, answers are not tested.
+only reads the note. A retry may write only one line, sampled at temperature 1.0 instead of
+0.8: in a run with the short prompt, Qwen 2B answered a failed stack of four moves with the
+same four moves, twice. If none of three answers would raise the reward, nothing is flown,
+since on the same courses it would only cost a round that is then undone. The model is asked
+again from the same flights, told what it tried, and those lines count as failed. The Edits
+list shows each line's share, the predicted average, and the answers that weren't flown. With
+new courses every round, the default, answers are not tested: the next round's courses aren't
+known yet.
+
+Its THINK line may run to 400 characters. At 240 it was cut off mid-sentence in every answer of a
+logged round, and then had four edit lines left to fill.
 
 Both prompts are templates you can rewrite in the **Prompts** dialog: the instructions and the
 round report, with names like `{results}`, `{trace}` and `{weights}` filled in when they are
@@ -127,7 +147,7 @@ round it is asked again after the first miss.
 
 ### Keeping the best, and playing it
 
-**Keep the best weights** (on by default) rolls a worse round back to the best weights so far.
+**Keep the best weights** (off by default) rolls a worse round back to the best weights so far.
 Off, the editor lives with its mistakes, which is the harder test.
 
 The best network of every training run is saved in the browser as soon as it sets a best
@@ -172,7 +192,7 @@ weights make a link of about half a kilobyte. Loading one starts a new run from 
   the average, it lowered at least one flight's score 36% of the time, and 76% of pairs of the
   six best moves scored below the better of the two alone. The prompt had said two good moves
   "usually help"; it now says the opposite, lists the pairs that were measured to work, and
-  shows each move's effect per flight.
+  shows on how many flights each move helps and hurts.
 - Most of those scripted runs stalled with every flight falling at 50 to 80 m/s: the throttle
   was pinned low and no single move of 0.5 could free it. Adding moves of 1.0 and 1.5 to the
   reward test raised the script's average after stalling from 72 to 131, and 4 of 12 starts

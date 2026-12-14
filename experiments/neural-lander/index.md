@@ -29,14 +29,18 @@ outputs, the main engine throttle and the turn. There is no training loop and no
 Every round the network flies a few landings. Then the **editor** treats it as reinforcement
 learning by hand: the round's average score is the reward. Before it answers, the page runs a
 **reward test**: it re-flies the same courses in the background with each weight moved up or
-down on its own, and lists the moves that raised the reward as M1, M2, and so on, with how
-each move changes every flight's score and which pairs of moves work together. The model
-also reads what blocked each flight's landing (falling too fast, sliding, tilted, off the pad),
-its last edit and the reward that followed, a ledger of every weight it has changed, a
-scorecard of every part of the reward, and the full weight table. It answers with one line of
-reasoning and up to four lines, each a move number (`M2`) or a `name = value`. Before the
-answer is used, the page flies it on the same courses in the background; if it wouldn't raise
-the reward, the model sees what it would score, per flight and per line, and tries again. Lines
+down on its own, and lists the five best moves as M1 to M5, with how many flights each helps
+and hurts. The model also reads how many flights each safe limit stopped (tilted, falling too
+fast, off the pad, sliding), one line per flight with its outcome, distance from the pad, score,
+speeds and tilt, its last edit and the reward that followed, and the full weight
+table, and it has a list of priorities: stay upright, stop falling like a rock, get over the
+pad, touch down slowly, land clean. The moves are hints: it can take them or write its own
+values. It answers with one line of
+reasoning and up to four lines, each a move number (`M2`) or a `name = value`. With the same
+courses every round (New landing courses off), the page flies each answer in the background
+before using it; if it wouldn't raise
+the reward, the model sees what it would score, on how many flights it helps or hurts, and what each line adds, and tries again with a
+single line. If none of its three answers would help, nothing is flown and it is asked again. Lines
 that write a weight's current value, or repeat a change that lowered the reward before, are
 refused and it is asked again. When every flight of a round lands, the model isn't asked and
 the weights stay as they are. The weights are kept from crash to crash, and in your browser
@@ -50,10 +54,11 @@ between visits.
   200: up to 30 for time in the air, up to 40 for how close the ship ever came to the pad, up
   to 60 for touching down slowly and upright, and 50 plus up to 20 for fuel for a real landing.
   So a ship that stays up longer and gets nearer the pad scores more, even before it lands.
-  The model doesn't only see the total: it gets a **scorecard** with every dimension (time in
-  the air, closest approach, distance at the end, speed, falling and sideways speed, tilt,
-  fuel, and the points each earned) compared with the round before its last edit and with
-  the best round, plus a row per flight.
+  The model doesn't only see the total: one line counts what stopped the landings (tilt,
+  falling speed, missing the pad, sideways speed), in the order of its priorities, and one
+  line per flight says what blocked its landing.
+  A **scorecard** of every dimension against the last and best round, and a weight **ledger**,
+  are there as `{scorecard}` and `{ledger}` for your own prompts.
 - **Edits**: each round's reasoning, the weights it changed (old → new), whether the next
   round got better or worse overall and in each dimension (▲ closest 60→40 m, ▼ speed
   50→65 m/s…), and exactly what the model read and wrote.
@@ -69,12 +74,13 @@ between visits.
     new network.
   - **Flights per round** (10 by default, each on its own course), and **edits per round** (4
     by default).
-  - **Largest change per weight**: how far one edit may move a weight, 0.5 by default; bigger
-    requests are cut to it (marked `*`). 0 means no limit.
-  - **Keep the best weights** (on by default): a round that scores below the best round is
-    undone, so a bad experiment costs one round. Off, the model lives with its mistakes.
-  - **New landing courses every round**. Off by default, so every round flies the same
-    courses and scores compare fairly.
+  - **Largest change per weight**: how far one edit may move a weight; bigger
+    requests are cut to it (marked `*`). 1 by default; 0 means no limit.
+  - **Keep the best weights** (off by default): on, a round that scores below the best round
+    is undone, so a bad experiment costs one round. Off, the model lives with its mistakes.
+  - **New landing courses every round** (on by default), so the network has to learn to land,
+    not to fly ten known courses. Off, every round flies the same courses: scores compare
+    fairly, and each answer is tested on them before it is flown.
   - **Start over**: a fresh run from round 1, with new random weights and new courses. Past
     models stay saved.
   - **Share with other players**: **download file** saves this run's settings, its landing
