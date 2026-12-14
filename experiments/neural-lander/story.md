@@ -14,9 +14,10 @@ Classic rules: gravity of 10 m/s², a main engine along the nose that gives up t
 (so half throttle hovers), turning at up to 2 rad/s, a tank of fuel, and 40 seconds before a
 flight counts as hovering forever. A safe landing is on the pad, falling slower than 8 m/s,
 sliding slower than 5 m/s and tilted less than 15°. Each course is seeded: terrain, pad and
-start position. By default every round flies new courses, so the network has to learn landing
-itself rather than ten known courses; switched off, every round flies the same courses and the
-score of one set of weights can be compared exactly with the next.
+start position. By default every round flies the same five courses, so the score of one set of
+weights can be compared exactly with the next, and a new set comes once every flight of a round
+lands; switched on, **New landing courses every round** makes the network learn landing itself
+rather than a few known courses.
 
 ### The score
 
@@ -45,7 +46,7 @@ moved which dimension. A table gives every flight's dimensions and points too. S
 
 ### The network
 
-Plain JavaScript, no framework: six inputs, tanh hidden layers (one layer of 8 by default, up
+Plain JavaScript, no framework: six inputs, tanh hidden layers (one layer of 4 by default, up
 to three of 12), a sigmoid throttle and a tanh turn. Every input is divided by its largest
 useful value and clamped to -1..1: distance to the pad by 350 m (the widest the course
 allows), height by 300 m, speeds by 30 m/s, tilt by 180°; fuel is already 0..1. At first they
@@ -53,7 +54,7 @@ were only scaled to "about" -1..1, and a falling ship's vertical speed reached n
 spun-over ship's tilt 3.14, so those two inputs drowned out the rest whenever the ship was in
 trouble. A network saved with the old scales is converted when it loads: its first-layer
 weights are multiplied by the change in scale, so it flies the same way. The default
-network has 74 weights. Every weight has a name that reads like what it is: `a3.vy` is the
+network has 38 weights. Every weight has a name that reads like what it is: `a3.vy` is the
 weight from vertical speed into hidden neuron a3, `thrust.a3` from a3 into the throttle.
 
 ### The editor
@@ -79,7 +80,7 @@ has:
 - **its last edit and the reward it earned**;
 - **a reward test**: before each prompt, the page re-flies the round's courses in the
   background with one weight moved on its own, up and down by five sizes (1.5, 1.0, 0.5, 0.2,
-  0.05), for every weight. That is 74 weights × 10 moves × 10 flights (the default round), about a second, because
+  0.05), for every weight. That is 38 weights × 10 moves × 5 flights (the default round), a fraction of a second, because
   the courses are seeded and the physics has no noise. The prompt lists the five best moves
   with how many flights each helps and hurts, as
   `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/10, better on 6 flights, worse on 2`,
@@ -101,10 +102,10 @@ and tilt against the safe limits. A shorter `{scores}` (only each flight's score
 is there for anyone's own prompt.
 
 By default it changes **at most 4 weights a round**. A weight it writes itself moves at most
-1; a bigger request is cut to 1 and marked with `*`. A move it picks from the reward test is
-applied exactly as measured, up to 1.5. **Keep the best weights** is off by default, so the
-model lives with its mistakes. Switched on, a round that scores below the best round is undone;
-on the same courses every round, the best weights would fly exactly as before, so the model
+0.5; a bigger request is cut to 0.5 and marked with `*`. A move it picks from the reward test is
+applied exactly as measured, up to 1.5. **Keep the best weights** is on by default: a round that
+scores below the best round is undone. Switched off, the model lives with its mistakes. On the
+same courses every round, the best weights would fly exactly as before, so the model
 reads the best round's flights again instead of spending a round re-flying them. The sampling temperature is 0.8; at 0.6 it kept retrying the same failed
 change.
 
@@ -128,7 +129,7 @@ same four moves, twice. If none of three answers would raise the reward, nothing
 since on the same courses it would only cost a round that is then undone. The model is asked
 again from the same flights, told what it tried, and those lines count as failed. The Edits
 list shows each line's share, the predicted average, and the answers that weren't flown. With
-new courses every round, the default, answers are not tested: the next round's courses aren't
+new courses every round, answers are not tested: the next round's courses aren't
 known yet.
 
 Its THINK line may run to 400 characters. At 240 it was cut off mid-sentence in every answer of a
@@ -152,7 +153,7 @@ miss.
 
 ### Keeping the best, and playing it
 
-**Keep the best weights** (off by default) rolls a worse round back to the best weights so far.
+**Keep the best weights** (on by default) rolls a worse round back to the best weights so far.
 Off, the editor lives with its mistakes, which is the harder test.
 
 The best network of every training run is saved in the browser as soon as it sets a best
@@ -161,8 +162,8 @@ so you see whether it learned to land or only learned three courses.
 
 A run can be shared from the **Share** tab of Settings: a `.json` file or a link with its settings, its landing
 courses (one seed), its best weights and the prompts if they were rewritten. The link holds the
-same JSON, deflated and base64-encoded after `#share=`, so it never reaches a server; 74
-weights make a link of about half a kilobyte. Loading one starts a new run from those weights.
+same JSON, deflated and base64-encoded after `#share=`, so it never reaches a server; the
+74 weights of a layer of 8 make a link of about half a kilobyte. Loading one starts a new run from those weights.
 
 ## First notes
 

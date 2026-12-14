@@ -68,23 +68,23 @@ between visits.
   them, and **start over** begins a fresh run from round 1 from the seed in Runtime (empty =
   a random one); past models stay saved.
   - **Neural Net**:
-    - **Hidden layers**: `8` (default), or up to three layers like `10,6`. A new shape starts
+    - **Hidden layers**: `4` (default), or up to three layers like `10,6`. A new shape starts
       a new network.
     - **Edits per round**, at most (4 by default).
     - **Largest change per weight**: how far one edit may move a weight; bigger requests are
-      cut to it (marked `*`). 1 by default; 0 means no limit.
-    - **Keep the best weights** (off by default): on, a round that scores below the best
-      round is undone, so a bad experiment costs one round. Off, the model lives with its
-      mistakes.
+      cut to it (marked `*`). 0.5 by default; 0 means no limit.
+    - **Keep the best weights** (on by default): a round that scores below the best round is
+      undone, so a bad experiment costs one round. Off, the model lives with its mistakes.
   - **Runtime**:
     - **Seed**: the number that makes the starting weights and the landing courses (with new
       courses every round, the whole sequence of them). **Start over** with the same seed to
       try a prompt change from exactly the same start, or share the number so others can;
       **random** picks a new one. Changing it and pressing apply also starts over.
-    - **New landing courses every round** (on by default), so the network has to learn to
-      land, not to fly ten known courses. Off, every round flies the same courses: scores
-      compare fairly, and each answer is tested on them before it is flown.
-    - **Flights per round** (10 by default, each on its own course).
+    - **New landing courses every round** (off by default): off, every round flies the same
+      courses, so scores compare fairly and each answer is tested on them before it is flown;
+      once every flight of a round lands, the next round flies a new set. On, the network has
+      to learn to land rather than a few known courses.
+    - **Flights per round** (5 by default, each on its own course).
   - **Prompts** (a `*` on Settings and on this tab means your own prompts are in use): the two prompts the model reads, the
     instructions (the same every round) and the round report (rebuilt every round). Rewrite
     them however you like; `{results}`, `{weights}` and the other names in braces are filled
