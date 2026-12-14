@@ -40,7 +40,8 @@ reasoning and up to four lines, each a move number (`M2`) or a `name = value`. W
 courses every round (New landing courses off), the page flies each answer in the background
 before using it; if it wouldn't raise
 the reward, the model sees what it would score, on how many flights it helps or hurts, and what each line adds, and tries again with a
-single line. If none of its three answers would help, nothing is flown and it is asked again. Lines
+single line. If none of its three answers would help, nothing is flown and it is asked again; after two such
+rounds the best answer it tried is flown anyway, as an experiment. Lines
 that write a weight's current value, or (with the same courses every round) repeat a change that
 lowered the reward before, are refused and it is asked again. When every flight of a round lands, the model isn't asked and
 the weights stay as they are; with the same courses every round, the next round then flies a
@@ -72,7 +73,7 @@ between visits.
       a new network.
     - **Edits per round**, at most (4 by default).
     - **Largest change per weight**: how far one edit may move a weight; bigger requests are
-      cut to it (marked `*`). 0.5 by default; 0 means no limit.
+      cut to it (marked `*`). 1 by default; 0 means no limit.
     - **Keep the best weights** (on by default): a round that scores below the best round is
       undone, so a bad experiment costs one round. Off, the model lives with its mistakes.
   - **Runtime**:

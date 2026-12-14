@@ -102,7 +102,7 @@ and tilt against the safe limits. A shorter `{scores}` (only each flight's score
 is there for anyone's own prompt.
 
 By default it changes **at most 4 weights a round**. A weight it writes itself moves at most
-0.5; a bigger request is cut to 0.5 and marked with `*`. A move it picks from the reward test is
+1; a bigger request is cut to 1 and marked with `*`. A move it picks from the reward test is
 applied exactly as measured, up to 1.5. **Keep the best weights** is on by default: a round that
 scores below the best round is undone. Switched off, the model lives with its mistakes. On the
 same courses every round, the best weights would fly exactly as before, so the model
@@ -127,7 +127,11 @@ only reads the note. A retry may write only one line, sampled at temperature 1.0
 0.8: in a run with the short prompt, Qwen 2B answered a failed stack of four moves with the
 same four moves, twice. If none of three answers would raise the reward, nothing is flown,
 since on the same courses it would only cost a round that is then undone. The model is asked
-again from the same flights, told what it tried, and those lines count as failed. The Edits
+again from the same flights, told what it tried, and those lines count as failed. Near a local
+best, where no single move raises the reward, that could go on forever: one run asked Qwen 2B
+about round 29 over and over. So after two held rounds the best answer tried is flown anyway, as
+an experiment (with Keep the best weights on, a worse round is undone and its lines count as
+failed), and if no answer was usable at all, the next round flies new courses. The Edits
 list shows each line's share, the predicted average, and the answers that weren't flown. With
 new courses every round, answers are not tested: the next round's courses aren't
 known yet.

@@ -15,7 +15,7 @@ export function cleanCfg(c = {}) {
     hidden,
     perRound: int(c.perRound, 1, 10, 5),
     maxEdits: int(c.maxEdits, 1, 12, 4),
-    maxStep: c.maxStep == null ? 0.5 : Math.max(0, Math.min(8, Number(c.maxStep) || 0)),
+    maxStep: c.maxStep == null ? 1 : Math.max(0, Math.min(8, Number(c.maxStep) || 0)),
     v: 2,
     revert: c.revert !== false,
     vary: c.vary === true,
