@@ -96,6 +96,7 @@ dialog h3 { margin: 0 0 8px; color: var(--amber); font-weight: normal; }
 dialog label { display: block; margin: 8px 0; }
 dialog label small { display: block; color: var(--dim); }
 dialog label.check small { display: inline; }
+dialog input[name=seed] { width: 12ch; }
 dialog input:not([type=checkbox]) { font: inherit; background: #0c0b09; color: var(--ink); border: 1px solid var(--line); padding: 2px 6px; width: 90px; }
 dialog .row { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 dialog .spacer { flex: 1; }

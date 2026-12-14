@@ -75,6 +75,7 @@
       <label>Largest change per weight <input name="maxStep" type="number" step="0.1" min="0" max="8"> <small>how far one edit may move a weight; bigger requests are cut to it. <code>0</code> = no limit.</small></label>
       <label class="check"><input name="revert" type="checkbox"> Keep the best weights <small>(a round that scores below the best round is undone; off = the editor lives with its mistakes)</small></label>
       <label class="check"><input name="vary" type="checkbox"> New landing courses every round <small>(off = the same courses each round, so scores compare fairly)</small></label>
+      <label>Seed <input name="seed" inputmode="numeric" placeholder="random"> <button type="button" id="seed-random" title="a new random seed">random</button> <small>picks the starting weights and the landing courses. <b>Start over</b> with the same seed to test a prompt change from the same start; empty = a random one.</small></label>
       <fieldset class="share">
         <legend>Share with other players</legend>
         <small>This run's settings, its landing courses and its best weights (and your prompts, if you rewrote them). Loading one starts a new run from those weights; your past models stay saved.</small>
@@ -90,7 +91,7 @@
         <button value="apply" class="primary">apply</button>
         <button value="cancel">cancel</button>
         <span class="spacer"></span>
-        <button value="wipe" title="a fresh run: new random weights, new courses, round 1">start over</button>
+        <button value="wipe" title="a fresh run from round 1, from the seed above">start over</button>
       </div>
     </form>
   </dialog>

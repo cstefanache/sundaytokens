@@ -570,32 +570,52 @@ $("#settings-btn").onclick = () => {
   f.maxStep.value = S.cfg.maxStep;
   f.revert.checked = S.cfg.revert;
   f.vary.checked = S.cfg.vary;
+  f.seed.value = S.seed;
   shareMsg("");
   dlg.showModal();
 };
 
+$("#seed-random").onclick = () => { dlg.querySelector("form").seed.value = randomSeed(); };
+
+// The seed field: a whole number, or null when empty (a random seed); NaN when it isn't one.
+function formSeed(f) {
+  const t = f.seed.value.trim();
+  if (!t) return null;
+  return /^\d{1,10}$/.test(t) && Number(t) < 2 ** 31 ? Number(t) : NaN;
+}
+
 dlg.addEventListener("close", () => {
   const f = dlg.querySelector("form");
   const v = dlg.returnValue;
+  if (v !== "apply" && v !== "wipe") return;
+  const cfg = cleanCfg({
+    hidden: f.hidden.value, perRound: f.perRound.value, maxEdits: f.maxEdits.value, maxStep: f.maxStep.value,
+    revert: f.revert.checked, vary: f.vary.checked,
+  });
+  if (!cfg) { alert("Hidden layers: 1 to 3 numbers between 2 and 12, like 8 or 10,6."); return; }
+  const seed = formSeed(f);
+  if (Number.isNaN(seed)) { alert("Seed: a whole number from 0 to 2147483647, or empty for a random one."); return; }
   if (v === "apply") {
-    const cfg = cleanCfg({
-      hidden: f.hidden.value, perRound: f.perRound.value, maxEdits: f.maxEdits.value, maxStep: f.maxStep.value,
-      revert: f.revert.checked, vary: f.vary.checked,
-    });
-    if (!cfg) { alert("Hidden layers: 1 to 3 numbers between 2 and 12, like 8 or 10,6."); return; }
     const hidden = cfg.hidden;
     if (hidden.join() !== S.cfg.hidden.join()) {
       if (!confirm("A new shape means a new network with random weights and an empty history. Go ahead?")) return;
-      restart(freshState(cfg));
+      restart(freshState(cfg, seed ?? randomSeed()));
+      return;
+    }
+    if (seed != null && seed !== S.seed) {
+      if (!confirm(`Seed ${seed} means new starting weights and courses: start over from round 1? Past models stay saved.`)) return;
+      restart(freshState(cfg, seed));
       return;
     }
     if (cfg.perRound !== S.cfg.perRound || cfg.vary !== S.cfg.vary) S.best = null; // scores no longer compare
     S.cfg = cfg;
     save();
     renderLog();
-  } else if (v === "wipe") {
-    if (!confirm("Start over: new random weights and new courses, from round 1, forgetting every round and edit? Past models stay saved.")) return;
-    restart(freshState(S.cfg));
+  } else {
+    const what = seed == null ? "new random weights and courses" : seed === S.seed
+      ? `the same starting weights and courses as this run (seed ${seed})` : `the weights and courses of seed ${seed}`;
+    if (!confirm(`Start over from round 1 with ${what}, forgetting every round and edit? Past models stay saved.`)) return;
+    restart(freshState(cfg, seed ?? randomSeed()));
   }
 });
 

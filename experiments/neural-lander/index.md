@@ -81,8 +81,12 @@ between visits.
   - **New landing courses every round** (on by default), so the network has to learn to land,
     not to fly ten known courses. Off, every round flies the same courses: scores compare
     fairly, and each answer is tested on them before it is flown.
-  - **Start over**: a fresh run from round 1, with new random weights and new courses. Past
-    models stay saved.
+  - **Seed**: the number that makes the starting weights and the landing courses (with new
+    courses every round, the whole sequence of them). **Start over** with the same seed to
+    try a prompt change from exactly the same start, or share the number so others can;
+    **random** picks a new one. Changing it and pressing apply also starts over.
+  - **Start over**: a fresh run from round 1, from the seed above (empty = a random one).
+    Past models stay saved.
   - **Share with other players**: **download file** saves this run's settings, its landing
     courses and its best weights (and your prompts, if you rewrote them) as a `.json` file;
     **copy link** puts the same in a link. **load file…**, or opening a shared link, starts a
