@@ -14,8 +14,8 @@ intro: |
 
   1. Pick the editor: **Qwen3.5 2B**, or the smaller **0.8B** for slower machines.
   2. Watch the score chart and the **Edits** list: what the model changed, why, and what happened next.
-  3. **Play** flies the best network of a past run on new levels, just to watch it; **Manual** lets you fly it yourself with the arrow keys; **Settings** changes the network's shape, or starts over.
-  4. **Prompts** lets you rewrite what the model is told.
+  3. **Play** flies the best network of a past run on new levels, just to watch it; **Manual** lets you fly it yourself with the arrow keys; **Settings** changes the network, the seed and the courses, shares a run, or starts over.
+  4. **Prompts** (a tab of Settings) lets you rewrite what the model is told.
 motivation: >
   Gradient descent is how every network learns. I wanted to know what happens without it:
   could a small language model look at a lander crashing, read the weight table, and decide
@@ -41,9 +41,10 @@ courses every round (New landing courses off), the page flies each answer in the
 before using it; if it wouldn't raise
 the reward, the model sees what it would score, on how many flights it helps or hurts, and what each line adds, and tries again with a
 single line. If none of its three answers would help, nothing is flown and it is asked again. Lines
-that write a weight's current value, or repeat a change that lowered the reward before, are
-refused and it is asked again. When every flight of a round lands, the model isn't asked and
-the weights stay as they are. The weights are kept from crash to crash, and in your browser
+that write a weight's current value, or (with the same courses every round) repeat a change that
+lowered the reward before, are refused and it is asked again. When every flight of a round lands, the model isn't asked and
+the weights stay as they are; with the same courses every round, the next round then flies a
+new set of courses, so there is always something left to learn. The weights are kept from crash to crash, and in your browser
 between visits.
 
 - **Network** draws every weight: green positive, pink negative, thicker is stronger, amber is
@@ -62,36 +63,40 @@ between visits.
 - **Edits**: each round's reasoning, the weights it changed (old → new), whether the next
   round got better or worse overall and in each dimension (▲ closest 60→40 m, ▼ speed
   50→65 m/s…), and exactly what the model read and wrote.
-- **Prompts** opens the two prompts the model reads: the instructions (the same every round)
-  and the round report (rebuilt every round). Rewrite them however you like; `{results}`,
-  `{trace}`, `{weights}` and the other names in braces are filled in when the prompt is sent,
-  and a preview shows the result with your last round. The answer is still held to one
-  `THINK:` line and a few `name = value` lines. Your prompts are saved in this browser, and
-  each edit made with them is marked *your prompt*. **Built-in prompts** puts the originals back.
 - **Speed**: 1×, 3×, 10× or as fast as the browser can. **Space** pauses.
-- **Settings**:
-  - **Hidden layers**: `8` (default), or up to three layers like `10,6`. A new shape starts a
-    new network.
-  - **Flights per round** (10 by default, each on its own course), and **edits per round** (4
-    by default).
-  - **Largest change per weight**: how far one edit may move a weight; bigger
-    requests are cut to it (marked `*`). 1 by default; 0 means no limit.
-  - **Keep the best weights** (off by default): on, a round that scores below the best round
-    is undone, so a bad experiment costs one round. Off, the model lives with its mistakes.
-  - **New landing courses every round** (on by default), so the network has to learn to land,
-    not to fly ten known courses. Off, every round flies the same courses: scores compare
-    fairly, and each answer is tested on them before it is flown.
-  - **Seed**: the number that makes the starting weights and the landing courses (with new
-    courses every round, the whole sequence of them). **Start over** with the same seed to
-    try a prompt change from exactly the same start, or share the number so others can;
-    **random** picks a new one. Changing it and pressing apply also starts over.
-  - **Start over**: a fresh run from round 1, from the seed above (empty = a random one).
-    Past models stay saved.
-  - **Share with other players**: **download file** saves this run's settings, its landing
-    courses and its best weights (and your prompts, if you rewrote them) as a `.json` file;
-    **copy link** puts the same in a link. **load file…**, or opening a shared link, starts a
-    new run from those weights on those courses, so you can watch them, keep training them
-    with your own editor, or try to beat their score.
+- **Settings** has four tabs. **Apply** keeps the changes on every tab, **cancel** drops
+  them, and **start over** begins a fresh run from round 1 from the seed in Runtime (empty =
+  a random one); past models stay saved.
+  - **Neural Net**:
+    - **Hidden layers**: `8` (default), or up to three layers like `10,6`. A new shape starts
+      a new network.
+    - **Edits per round**, at most (4 by default).
+    - **Largest change per weight**: how far one edit may move a weight; bigger requests are
+      cut to it (marked `*`). 1 by default; 0 means no limit.
+    - **Keep the best weights** (off by default): on, a round that scores below the best
+      round is undone, so a bad experiment costs one round. Off, the model lives with its
+      mistakes.
+  - **Runtime**:
+    - **Seed**: the number that makes the starting weights and the landing courses (with new
+      courses every round, the whole sequence of them). **Start over** with the same seed to
+      try a prompt change from exactly the same start, or share the number so others can;
+      **random** picks a new one. Changing it and pressing apply also starts over.
+    - **New landing courses every round** (on by default), so the network has to learn to
+      land, not to fly ten known courses. Off, every round flies the same courses: scores
+      compare fairly, and each answer is tested on them before it is flown.
+    - **Flights per round** (10 by default, each on its own course).
+  - **Prompts** (a `*` on Settings and on this tab means your own prompts are in use): the two prompts the model reads, the
+    instructions (the same every round) and the round report (rebuilt every round). Rewrite
+    them however you like; `{results}`, `{weights}` and the other names in braces are filled
+    in when the prompt is sent, and a preview shows the result with your last round. The
+    answer is still held to one `THINK:` line and a few edit lines. Your prompts are saved in
+    this browser, and each edit made with them is marked *your prompt*. **Built-in prompts**
+    puts the originals back.
+  - **Share**: **download file** saves this run's settings, its landing courses and its best
+    weights (and your prompts, if you rewrote them) as a `.json` file; **copy link** puts the
+    same in a link. **load file…**, or opening a shared link, starts a new run from those
+    weights on those courses, so you can watch them, keep training them with your own
+    editor, or try to beat their score.
 - **Play** lists past models: the best network of every training run, saved in this browser as
   soon as it sets a best round. Pick one to watch it fly a newly made level every flight, with
   nothing editing it, and a running count of landings. **Back to training** carries on where

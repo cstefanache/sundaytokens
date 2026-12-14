@@ -113,7 +113,9 @@ weight's current value, and one that repeats a change that was followed by a low
 (with fixed courses it would score exactly the same again), unless the reward test has just
 measured that same move as better from the current weights. If nothing usable is left, the
 model is told which lines were refused and why, and asked again, up to three times. The Edits
-list shows what was refused.
+list shows what was refused. With new courses every round only the first kind is refused: a
+change that lowered the reward there may only have been unlucky on those courses, and refusing
+it made the model write another answer.
 
 On the same courses every round, a round is fully determined by the weights, so the page
 doesn't have to fly an answer to know its reward. It flies it in the background first, all
@@ -132,7 +134,7 @@ known yet.
 Its THINK line may run to 400 characters. At 240 it was cut off mid-sentence in every answer of a
 logged round, and then had four edit lines left to fill.
 
-Both prompts are templates you can rewrite in the **Prompts** dialog: the instructions and the
+Both prompts are templates you can rewrite in the **Prompts** tab of Settings: the instructions and the
 round report, with names like `{results}`, `{trace}` and `{weights}` filled in when they are
 sent. The defaults are the ones described here.
 
@@ -142,8 +144,11 @@ own weight names and the listed move numbers constrains the answer, so it can on
 and moves that exist and write numbers between -4 and 4. Everything else stays as it was.
 
 When every flight of a round lands, the model isn't asked at all: there is nothing left to fix,
-and on the same courses any edit could only lose a landing or some fuel. With new courses every
-round it is asked again after the first miss.
+and on the same courses any edit could only lose a landing or some fuel. Instead the next round
+flies a new set of courses, made from the old seed so a replay of the same seed switches the same
+way. The best score starts over, since it was set on other courses, and so does the list of
+changes that lowered the reward. With new courses every round it is asked again after the first
+miss.
 
 ### Keeping the best, and playing it
 
@@ -154,7 +159,7 @@ The best network of every training run is saved in the browser as soon as it set
 round. **Play** flies one of them with nothing editing it, on a newly made level every flight,
 so you see whether it learned to land or only learned three courses.
 
-A run can be shared from **Settings**: a `.json` file or a link with its settings, its landing
+A run can be shared from the **Share** tab of Settings: a `.json` file or a link with its settings, its landing
 courses (one seed), its best weights and the prompts if they were rewritten. The link holds the
 same JSON, deflated and base64-encoded after `#share=`, so it never reaches a server; 74
 weights make a link of about half a kilobyte. Loading one starts a new run from those weights.

@@ -183,12 +183,23 @@ function promptCtx(flights, round, p) {
 }
 
 async function askEditor(flights, avg, round) {
-  if (!editor && !editorLoading) { startRound(); return; } // nobody edits: fly the same weights again
   // Every flight landed: there is nothing left to fix, so the editor isn't asked and the
-  // weights stay as they are. With new courses every round it is asked again after a miss.
+  // weights stay as they are. On fixed courses the network has learned these courses, so the
+  // next round flies a new set (made from the old seed, so a replay of the seed does the same).
+  // Scores on new courses don't compare with the old best, and changes that failed on the old
+  // courses may work on the new ones, so both start fresh. With new courses every round the
+  // editor is asked again after the first miss.
   if (flights.every((f) => f.result.outcome === "landed")) {
     const last = S.history[S.history.length - 1];
-    if (!last || !last.solved) {
+    if (!S.cfg.vary) {
+      S.levels = (S.levels + 1000003) % 2 ** 31;
+      S.best = null;
+      bestFlights = null;
+      ghosts.clear();
+      S.history.push({ round, solved: true, reset: true, edits: [], before: avg, after: null, note: `every flight landed (avg ${avg.toFixed(0)}): the weights are left alone and the next round flies new landing courses` });
+      save();
+      renderLog();
+    } else if (!last || !last.solved) {
       S.history.push({ round, solved: true, edits: [], before: avg, after: null, note: `every flight landed (avg ${avg.toFixed(0)}), so the weights are left alone` });
       save();
       renderLog();
@@ -196,6 +207,7 @@ async function askEditor(flights, avg, round) {
     startRound();
     return;
   }
+  if (!editor && !editorLoading) { startRound(); return; } // nobody edits: fly the same weights again
   if (!editor) {
     phase = "waiting";
     R.waiting = { flights, avg, round };
@@ -319,10 +331,12 @@ function failedMoves() {
 }
 
 // Split an answer into lines to apply (cut to the step limit) and lines refused: a line that
-// writes the current value, or repeats a change that lowered the reward before. With fixed
-// courses a repeated experiment would score exactly the same, so it is a wasted round.
+// writes the current value, or, on fixed courses, repeats a change that lowered the reward
+// before: there a repeated experiment would score exactly the same, so it is a wasted round.
 function vet(asked, test) {
-  const failed = failedMoves();
+  // With new courses every round a change that lowered the reward may only have been unlucky
+  // on those courses, so it may be tried again; only fixed courses repeat a score exactly.
+  const failed = S.cfg.vary ? new Map() : failedMoves();
   // A move the reward test just measured as better is allowed even if it failed before:
   // that was from other weights, this measurement is from these.
   const good = new Set((test ? test.moves : []).filter((m) => m.gain > 0.05).map((m) => `${m.name}|${m.to.toFixed(2)}`));
@@ -561,8 +575,20 @@ addEventListener("keydown", (e) => {
 });
 $("#editor-btn").onclick = openPicker;
 
+// Settings: one dialog with four tabs (Neural Net, Runtime, Prompts, Share). Apply saves the
+// settings and the prompts together; cancel drops both.
 const dlg = $("#settings");
-$("#settings-btn").onclick = () => {
+let tab = "net";
+function showTab(name) {
+  tab = name;
+  for (const b of dlg.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  for (const p of dlg.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+  dlg.classList.toggle("wide", name === "prompts"); // room for the editors and the preview side by side
+  if (name === "prompts") renderPreview(); // runs the reward test once, so only when it is seen
+}
+for (const b of dlg.querySelectorAll("[data-tab]")) b.onclick = () => showTab(b.dataset.tab);
+
+function openSettings(name = tab) {
   const f = dlg.querySelector("form");
   f.hidden.value = S.cfg.hidden.join(",");
   f.perRound.value = S.cfg.perRound;
@@ -571,9 +597,15 @@ $("#settings-btn").onclick = () => {
   f.revert.checked = S.cfg.revert;
   f.vary.checked = S.cfg.vary;
   f.seed.value = S.seed;
+  previewTest = null; // the weights may have changed since it was last opened
+  f.system.value = prompts.system;
+  f.round.value = prompts.round;
+  renderPlaceholders();
   shareMsg("");
+  showTab(name);
   dlg.showModal();
-};
+}
+$("#settings-btn").onclick = () => openSettings();
 
 $("#seed-random").onclick = () => { dlg.querySelector("form").seed.value = randomSeed(); };
 
@@ -588,6 +620,11 @@ dlg.addEventListener("close", () => {
   const f = dlg.querySelector("form");
   const v = dlg.returnValue;
   if (v !== "apply" && v !== "wipe") return;
+  if (f.system.value !== prompts.system || f.round.value !== prompts.round) {
+    prompts = { system: f.system.value, round: f.round.value };
+    savePrompts(prompts);
+    markPromptsBtn();
+  }
   const cfg = cleanCfg({
     hidden: f.hidden.value, perRound: f.perRound.value, maxEdits: f.maxEdits.value, maxStep: f.maxStep.value,
     revert: f.revert.checked, vary: f.vary.checked,
@@ -680,7 +717,7 @@ $("#share-input").onchange = async (ev) => {
     readShare(o); // check it before asking
     if (!confirm(`Start a new run from the weights in ${file.name}? This run's best is already kept in Play.`)) return;
     loadShared(o, file.name);
-    dlg.close();
+    dlg.close("cancel"); // not "apply": the form still holds the old run's settings and prompts
   } catch (e) {
     shareMsg(`Couldn't load ${file.name}: ${e instanceof SyntaxError ? "it isn't JSON." : e.message}`);
   }
@@ -704,10 +741,13 @@ async function openSharedLink() {
 
 // --- prompt editor ---------------------------------------------------------------------
 
-const pdlg = $("#prompts");
-const pform = pdlg.querySelector("form");
+const pdlg = dlg;
+const pform = dlg.querySelector("form");
 
-function markPromptsBtn() { $("#prompts-btn").classList.toggle("custom", !isDefault(prompts)); }
+// A "*" on the Settings button and the Prompts tab while your own prompts are in use.
+function markPromptsBtn() {
+  for (const el of [$("#settings-btn"), dlg.querySelector("[data-tab=prompts]")]) el.classList.toggle("custom", !isDefault(prompts));
+}
 
 function renderPlaceholders() {
   for (const box of pdlg.querySelectorAll(".ph")) {
@@ -746,14 +786,6 @@ function renderPreview() {
   pre.textContent = `${system}\n\n---\n\n${user}`;
 }
 
-$("#prompts-btn").onclick = () => {
-  previewTest = null; // the weights may have changed since it was last opened
-  pform.system.value = prompts.system;
-  pform.round.value = prompts.round;
-  renderPlaceholders();
-  renderPreview();
-  pdlg.showModal();
-};
 for (const name of ["system", "round"]) pform[name].addEventListener("input", () => { renderPlaceholders(); renderPreview(); });
 $("#prompts-reset").onclick = () => {
   pform.system.value = DEFAULT_PROMPTS.system;
@@ -761,12 +793,6 @@ $("#prompts-reset").onclick = () => {
   renderPlaceholders();
   renderPreview();
 };
-pdlg.addEventListener("close", () => {
-  if (pdlg.returnValue !== "save") return;
-  prompts = { system: pform.system.value, round: pform.round.value };
-  savePrompts(prompts);
-  markPromptsBtn();
-});
 
 // A new run from round 1. An edit still being written belongs to the old run: it is dropped
 // when it arrives (see gen in askEditor).
