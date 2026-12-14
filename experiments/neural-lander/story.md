@@ -74,7 +74,7 @@ whose reward shows up next round. Its prompt is about weights more than about th
   lowered the reward, with "don't repeat them";
 - **a reward test**: before each prompt, the page re-flies the round's courses in the
   background with one weight moved on its own, up and down by five sizes (1.5, 1.0, 0.5, 0.2,
-  0.05), for every weight. That is 74 weights × 10 moves × 3 flights, under a second, because
+  0.05), for every weight. That is 74 weights × 10 moves × 10 flights (the default round), about a second, because
   the courses are seeded and the physics has no noise. The prompt lists the ten best moves with
   what each does to every flight, as
   `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/3 [#1 -21 #2 -3 #3 +57]`,

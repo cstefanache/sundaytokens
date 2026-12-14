@@ -20,7 +20,7 @@ const EDITOR_KEY = "neural-lander:editor";
 const params = new URLSearchParams(location.search);
 
 // maxStep: the most one weight may move in one edit (0 = no limit).
-const DEFAULT_CFG = { hidden: [8], perRound: 3, maxEdits: 4, maxStep: 0.5, revert: true, vary: false, v: 2 };
+const DEFAULT_CFG = { hidden: [8], perRound: 10, maxEdits: 4, maxStep: 0.5, revert: true, vary: false, v: 2 };
 
 const newRunId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const randomSeed = () => (Math.random() * 1e9) | 0;

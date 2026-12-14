@@ -13,7 +13,7 @@ export function cleanCfg(c = {}) {
   if (!hidden) return null;
   return {
     hidden,
-    perRound: int(c.perRound, 1, 10, 3),
+    perRound: int(c.perRound, 1, 10, 10),
     maxEdits: int(c.maxEdits, 1, 12, 4),
     maxStep: Math.max(0, Math.min(8, Number(c.maxStep) || 0)),
     v: 2,

@@ -67,7 +67,8 @@ between visits.
 - **Settings**:
   - **Hidden layers**: `8` (default), or up to three layers like `10,6`. A new shape starts a
     new network.
-  - **Flights per round**, and **edits per round** (4 by default).
+  - **Flights per round** (10 by default, each on its own course), and **edits per round** (4
+    by default).
   - **Largest change per weight**: how far one edit may move a weight, 0.5 by default; bigger
     requests are cut to it (marked `*`). 0 means no limit.
   - **Keep the best weights** (on by default): a round that scores below the best round is
