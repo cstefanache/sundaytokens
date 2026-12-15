@@ -29,8 +29,8 @@ outputs, the main engine throttle and the turn. There is no training loop and no
 Every round the network flies a few landings. Then the **editor** treats it as reinforcement
 learning by hand: the round's average score is the reward. Before it answers, the page runs a
 **reward test**: it re-flies the same courses in the background with each weight moved up or
-down on its own, and lists the five best moves as M1 to M5, with how many flights each helps
-and hurts. The model also reads how many flights each safe limit stopped (tilted, falling too
+down on its own, then flies pairs of the 40 best of those moves together, and lists the five
+best moves of one weight or two as M1 to M5, with how many flights each helps and hurts. The model also reads how many flights each safe limit stopped (tilted, falling too
 fast, off the pad, sliding), one line per flight with its outcome, distance from the pad, score,
 speeds and tilt, its last edit and the reward that followed, and the full weight
 table, and it has a list of priorities: stay upright, stop falling like a rock, get over the
@@ -40,8 +40,9 @@ reasoning and up to four lines, each a move number (`M2`) or a `name = value`. W
 courses every round (New landing courses off), the page flies each answer in the background
 before using it; if it wouldn't raise
 the reward, the model sees what it would score, on how many flights it helps or hurts, and what each line adds, and tries again with a
-single line. If none of its three answers would help, nothing is flown and it is asked again; after two such
-rounds the best answer it tried is flown anyway, as an experiment. Lines
+single line. If none of its three answers would help, nothing is flown and the next round flies
+a new set of courses with the same weights: a dead end on one set of courses is rarely one on
+the next. Lines
 that write a weight's current value, or (with the same courses every round) repeat a change that
 lowered the reward before, are refused and it is asked again. When every flight of a round lands, the model isn't asked and
 the weights stay as they are; with the same courses every round, the next round then flies a

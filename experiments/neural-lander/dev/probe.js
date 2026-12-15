@@ -53,8 +53,8 @@ export function rewardTest(net, scenarios, step) {
 // Every pair of the given moves (on different weights), flown together. Moves measured alone
 // rarely add up: in a test over 12 starts, 76% of pairs of the six best moves scored below
 // the better of the two alone. -> [{ a, b, avg, gain, landed, scores }] (indexes into moves),
-// only the pairs that beat both moves alone, best first.
-export function pairTest(net, scenarios, moves, base) {
+// only the pairs that beat both moves alone (or, with floor, that score above it), best first.
+export function pairTest(net, scenarios, moves, base, floor) {
   const probe = net.clone();
   const out = [];
   for (let i = 0; i < moves.length; i++) for (let j = i + 1; j < moves.length; j++) {
@@ -63,9 +63,29 @@ export function pairTest(net, scenarios, moves, base) {
     probe.set(A.ref, A.to); probe.set(B.ref, B.to);
     const r = flyAll(probe, scenarios);
     probe.set(A.ref, A.from); probe.set(B.ref, B.from);
-    if (r.avg > Math.max(A.avg, B.avg) + 0.05) out.push({ a: i, b: j, avg: r.avg, gain: r.avg - base, landed: r.landed, scores: r.scores });
+    if (r.avg > (floor ?? Math.max(A.avg, B.avg)) + 0.05) out.push({ a: i, b: j, avg: r.avg, gain: r.avg - base, landed: r.landed, scores: r.scores });
   }
   return out.sort((x, y) => y.avg - x.avg);
+}
+
+// Pairs among the n best moves of any size (two weights, flown together), kept when they raise
+// the reward. Near a local best no single move helps, but a pair often does: at a network where
+// Qwen 2B had been stuck for 13 rounds (best single move +0.0), 34 pairs of the 40 best moves
+// raised the reward, the best by +11.6 with a 4th landing. Offered as picks next to the single
+// moves, they took an LLM-like picker from 11 to 24 starts of 48 landing all five courses.
+// About 780 re-flights of the round's courses. -> [{ name, edits, avg, gain, landed, scores }]
+export function comboTest(net, scenarios, test, n = 40, keep = 5) {
+  const cand = test.moves.slice(0, n);
+  return pairTest(net, scenarios, cand, test.base, -Infinity)
+    .filter((p) => p.gain > 0.05)
+    .slice(0, keep)
+    .map((p) => {
+      const A = cand[p.a], B = cand[p.b];
+      return {
+        name: `${A.name} + ${B.name}`, avg: p.avg, gain: p.gain, landed: p.landed, scores: p.scores,
+        edits: [A, B].map((m) => ({ name: m.name, ref: m.ref, from: m.from, to: m.to })),
+      };
+    });
 }
 
 // What an answer would score before it is flown: all its lines together, and each line left

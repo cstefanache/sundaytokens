@@ -4,7 +4,7 @@
 
 import { Net, fmt, INPUTS, OUTPUTS } from "./net.js";
 import { Flight, makeScenario, rng, WORLD } from "./lander.js";
-import { rewardTest, pairTest, testEdit } from "./probe.js";
+import { rewardTest, comboTest, testEdit } from "./probe.js";
 import { EDITORS, QwenEditor, hasWebGPU, buildPrompt, topMoves } from "./editor.js";
 import { roundStats, changes } from "./scoring.js";
 import { DEFAULT_PROMPTS, PLACEHOLDERS, loadPrompts, savePrompts, isDefault } from "./prompts.js";
@@ -90,11 +90,14 @@ let prompts = loadPrompts();
 let lastFlights = null;
 let heldNote = ""; // what the last ask tried, when none of it was flown
 let heldTest = null; // and its reward test, still valid since nothing changed
-// Rounds held in a row on the same flights. With no single move that helps (a local optimum),
-// the model could be asked forever; after MAX_HOLDS holds the best answer tried is flown anyway,
-// as an experiment, or with nothing usable the courses change.
+// Rounds held in a row on the same flights before the courses change. With no single move that
+// helps (a local optimum) the model could be asked forever. Holding and then flying the best
+// answer anyway (known to score lower, so undone the round after) cost 9 asks a round: Qwen 2B
+// spent 13 rounds and 115 asks like that without a better round. New courses right away get it
+// out: offline, a script taking the best measured move landed all five courses on 38 of 48 starts
+// within 90 asks, against 7 of 48 with holds and forced experiments.
 let holds = 0;
-const MAX_HOLDS = 2;
+const MAX_HOLDS = 0;
 let bestFlights = null; // { round, flights } of the best round, while this page is open // the last finished round, for the prompt editor's preview
 const ghosts = new Map(); // course seed -> the last flight on it, drawn faintly behind this one
 
@@ -233,7 +236,7 @@ async function askEditor(flights, avg, round) {
   const scs = flights.map((f) => f.sc);
   // After a hold nothing changed, so the reward test from that ask still holds.
   const test = ctx.rewardTest = heldTest || rewardTest(net, scs, S.cfg.maxStep > 0 ? S.cfg.maxStep : 0.5);
-  if (!heldTest) test.pairs = pairTest(net, scs, topMoves(test), test.base);
+  if (!heldTest) test.combos = comboTest(net, scs, test);
   heldTest = null;
   let out, error = null, refused = [], raws = [], best = null;
   const tries = []; // answers tested on this round's courses: { out, r, key }
@@ -283,15 +286,17 @@ async function askEditor(flights, avg, round) {
   if (g !== gen) return; // started over while it was writing: this edit belongs to the old run
   heldNote = "";
   // Every answer would lower the reward (or none was usable): on the same courses, flying one
-  // would only cost a round that is then undone. Nothing is flown; the model is asked again
-  // from the same flights, told what it tried, and those lines count as failed.
+  // would only cost a round that is then undone. Nothing is flown. With MAX_HOLDS above 0 the
+  // model is asked again from the same flights first, told what it tried.
   const noGain = ctx.tested && !error && !(best && best.r.avg > test.base + 0.05);
   const stuck = noGain && holds >= MAX_HOLDS;
-  if (stuck && !best) {
-    // Nothing usable in three rounds of asking: new courses give the model something new to read.
+  if (stuck) {
+    // No answer would raise the reward on these courses: new courses give the model something
+    // new to read, and the weights carry over to them.
     holds = 0;
     newCourses();
-    S.history.push({ round, solved: false, reset: true, edits: [], before: avg, after: null, note: `stuck: no usable answer after ${MAX_HOLDS + 1} asks, so the next round flies new landing courses` });
+    const tried = best ? `; its best answer would have scored ${best.r.avg.toFixed(1)}` : "";
+    S.history.push({ round, solved: false, reset: true, edits: [], before: avg, after: null, note: `stuck: none of ${raws.filter((r) => !r.startsWith("(")).length} answers would raise the reward on these courses${tried}, so the next round flies new landing courses` });
     live = null;
     save();
     renderLog();
@@ -319,7 +324,6 @@ async function askEditor(flights, avg, round) {
     return;
   }
   holds = 0;
-  const explore = stuck; // flown although the test said it would lower the reward
   const edits = [];
   for (const e of out.ok) {
     const to = net.set(e.ref, e.to);
@@ -330,7 +334,7 @@ async function askEditor(flights, avg, round) {
     refused: refused.length ? refused : undefined, asks: raws.filter((r) => !r.startsWith("(")).length,
     before: avg, after: null, beforeStats: roundStats(flights.map((f) => f.result)),
     ms: Math.round(performance.now() - L.t0), prompt: L.prompt, error,
-    tries: tries.length || undefined, predicted: best ? best.r.avg : undefined, explore: explore || undefined,
+    tries: tries.length || undefined, predicted: best ? best.r.avg : undefined,
   });
   hot = new Set(edits.map((e) => e.name));
   live = null;
@@ -366,10 +370,14 @@ function vet(asked, test) {
   const failed = S.cfg.vary ? new Map() : failedMoves();
   // A move the reward test just measured as better is allowed even if it failed before:
   // that was from other weights, this measurement is from these.
-  const good = new Set((test ? test.moves : []).filter((m) => m.gain > 0.05).map((m) => `${m.name}|${m.to.toFixed(2)}`));
+  const good = new Set((test ? [...test.moves.filter((m) => m.gain > 0.05), ...(test.combos || []).flatMap((c) => c.edits)] : [])
+    .map((m) => `${m.name}|${m.to.toFixed(2)}`));
   const ok = [], refused = [];
   const step = S.cfg.maxStep;
-  for (const e of asked.slice(0, S.cfg.maxEdits)) {
+  // At most maxEdits lines; a picked pair is one line of two weights.
+  const lineOf = (e, k) => (e.pick ? `M${e.pick}` : `#${k}`);
+  const lines = [...new Set(asked.map(lineOf))].slice(0, S.cfg.maxEdits);
+  for (const e of asked.filter((e, k) => lines.includes(lineOf(e, k)))) {
     const from = net.get(e.ref);
     // A move picked from the reward test was measured as it is: apply it exactly, even past the step limit.
     const want = step > 0 && !e.pick ? Math.max(from - step, Math.min(from + step, e.to)) : e.to;
@@ -544,7 +552,7 @@ function renderLog() {
       ${h.note ? `<p class="note">${esc(h.note)}</p>` : ""}
       ${h.edits.length ? `<ul>${h.edits.map((e) => `<li${e.cut != null ? ` title="asked for ${fmt(e.cut)}, cut to the step limit"` : ""}>${e.pick ? `<b title="move M${e.pick} from the reward test">M${e.pick}</b> ` : ""}${esc(e.name)} <s>${fmt(e.from)}</s> → ${fmt(e.to)}${e.cut != null ? "*" : ""}${e.credit != null ? ` <small title="this line's own share of the reward: the answer with it minus without it">${e.credit >= 0 ? "+" : ""}${e.credit.toFixed(1)}</small>` : ""}</li>`).join("")}</ul>${h.edits.some((e) => e.cut != null) ? `<small>* asked for a bigger move, cut to the ±${S.cfg.maxStep} step limit</small>` : ""}` : `<small>${h.refused ? "no weights changed" : h.asked ? `no weights changed: all ${h.asked} values it wrote were already the current ones` : "no weights changed"}</small>`}${h.refused ? `<small class="refused">${h.asks > 1 ? `asked ${h.asks} times; ` : ""}refused: ${h.refused.map((r) => `${esc(r.name)} = ${fmt(r.to)} (${esc(r.why)})`).join("; ")}</small>` : ""}
       ${h.held && h.tried && h.tried.length ? `<small class="refused">not flown, each would lower the reward: ${h.tried.map((t) => `${t.edits.map((e) => `${e.pick ? `M${e.pick} ` : ""}${esc(e.name)} = ${fmt(e.to)}`).join(", ")} → ${t.avg.toFixed(0)}`).join("; ")}. Asked again.</small>` : ""}
-      ${h.tries ? `<small>tested before flying: ${h.tries > 1 ? `${h.tries} answers, kept the best, ` : ""}predicted avg ${h.predicted.toFixed(0)}${h.explore ? ` (no better than now: after ${MAX_HOLDS} rounds of asking with nothing better, flown anyway as an experiment)` : ""}</small>` : ""}
+      ${h.tries ? `<small>tested before flying: ${h.tries > 1 ? `${h.tries} answers, kept the best, ` : ""}predicted avg ${h.predicted.toFixed(0)}${h.explore ? ` (no better than now, flown anyway as an experiment)` : ""}</small>` : ""}
       ${h.prompt ? `<details><summary>what it read</summary><pre>${esc(h.prompt)}</pre></details>` : ""}
       ${h.raw ? `<details><summary>what it wrote</summary><pre>${esc(h.raw)}</pre></details>` : ""}
     </div>`;
@@ -805,7 +813,7 @@ function renderPreview() {
   if (!previewTest || previewTest.flights !== lastFlights) {
     const scs = lastFlights.map((f) => f.sc);
     const t = rewardTest(net, scs, S.cfg.maxStep > 0 ? S.cfg.maxStep : 0.5);
-    t.pairs = pairTest(net, scs, topMoves(t), t.base);
+    t.combos = comboTest(net, scs, t);
     previewTest = { flights: lastFlights, t };
   }
   ctx.rewardTest = previewTest.t;

@@ -28,8 +28,8 @@ Newest first. Each entry is a short note of what came out that Sunday.
 A lunar lander flown by a plain feed-forward neural network written from scratch, with no
 training loop and no gradients. After every round of flights, Qwen3.5 (2B or 0.8B) running in the
 browser acts as the learning rule, reinforcement learning by hand. Before it answers, the page
-re-flies the same courses in the background with each weight moved on its own and lists the
-moves that raised the reward; the model picks and combines up to four of them, or writes its own
+re-flies the same courses in the background with each weight moved on its own, and pairs of
+those moves together, and lists the ones that raised the reward; the model picks and combines up to four of them, or writes its own
 changes, and lines that change nothing or repeat a failed change are refused. It also reads a
 ledger of every weight it has changed and a scorecard of every part of the reward (air time,
 closeness to the pad, speeds, tilt, fuel), and the best weights so far are kept. You can rewrite

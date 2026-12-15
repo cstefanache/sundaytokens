@@ -105,9 +105,12 @@ function ledgerText(history, net, limit = 14) {
 // and the reward that line earned when the courses were re-flown with it alone.
 // One line per weight: the move of any size that earned the most (or lost the most).
 const firstPer = (list) => list.filter((m, k) => list.findIndex((x) => x.name === m.name) === k);
-// The numbered moves M1..Mn the model can pick by number: the five best, one per weight.
+// The numbered moves M1..Mn the model can pick by number: the five best, singles one per
+// weight and measured pairs (t.combos, probe.js comboTest) ranked together.
 export const PICKS = 5;
-export const topMoves = (t, limit = PICKS) => (t ? firstPer(t.moves.filter((m) => m.gain > 0.05)).slice(0, limit) : []);
+export const topMoves = (t, limit = PICKS) => (t
+  ? [...firstPer(t.moves.filter((m) => m.gain > 0.05)), ...(t.combos || [])].sort((a, b) => b.gain - a.gain).slice(0, limit)
+  : []);
 
 // Per flight, how a move changes each course's score: "#1 +80 #2 +5 #3 -12". Only when
 // there is more than one flight; a move that raises the average can still break a flight.
@@ -119,16 +122,17 @@ const perFlight = (scores, base) => {
 
 export function rewardTestText(t, limit = PICKS) {
   if (!t) return "(not measured)";
-  const line = (m, k) => `  ${k == null ? "   " : `M${k + 1}`.padEnd(3)} ${`${m.name} = ${m.to.toFixed(2)}`.padEnd(18)} (now ${fmt(m.from)}): reward ${m.avg.toFixed(1)} (${signed(m.gain)}), landed ${m.landed}/${t.n}${perFlight(m.scores, t.scores)}`;
+  const what = (m) => (m.edits
+    ? `${m.edits.map((e) => `${e.name} = ${e.to.toFixed(2)}`).join(" and ")} (now ${m.edits.map((e) => fmt(e.from)).join(", ")})`
+    : `${`${m.name} = ${m.to.toFixed(2)}`.padEnd(18)} (now ${fmt(m.from)})`);
+  const line = (m, k) => `  ${`M${k + 1}`.padEnd(3)} ${what(m)}: reward ${m.avg.toFixed(1)} (${signed(m.gain)}), landed ${m.landed}/${t.n}${perFlight(m.scores, t.scores)}`;
   const up = topMoves(t, limit);
-  const pairs = (t.pairs || []).slice(0, 3);
   const big = Math.max(...t.sizes);
   return [
-    `Each move changed ONE weight and re-flew the same ${t.n} courses (now ${t.base.toFixed(1)}, landed ${t.landed}/${t.n}).`,
+    `Each move changed one weight, or two together, and re-flew the same ${t.n} courses (now ${t.base.toFixed(1)}, landed ${t.landed}/${t.n}).`,
     up.length ? up.map((m, k) => line(m, k)).join("\n")
-      : `No single move of up to ${big.toFixed(2)} raises the reward: try your own idea.`,
-    pairs.length ? `Measured together: ${pairs.map((p) => `M${p.a + 1} + M${p.b + 1} → ${p.avg.toFixed(1)} (${signed(p.gain)})`).join(", ")}.` : "",
-  ].filter(Boolean).join("\n");
+      : `No move of one or two weights of up to ${big.toFixed(2)} raises the reward: try your own idea.`,
+  ].join("\n");
 }
 
 // What each weight does right now: add 0.5 to it and see how thrust and turn move over a
@@ -289,9 +293,13 @@ export function parseAnswer(text, net, picks = []) {
   // Picks by number: M3 is the third measured move, applied exactly as it was tested.
   for (const m of text.matchAll(/^\s*M(\d+)\s*$/gm)) {
     const mv = picks[Number(m[1]) - 1];
-    if (!mv || seen.has(mv.name)) continue;
-    seen.add(mv.name);
-    edits.push({ ref: net.find(mv.name), name: mv.name, to: mv.to, pick: Number(m[1]) });
+    if (!mv) continue;
+    // A measured pair is two lines, applied together exactly as they were flown.
+    for (const e of mv.edits || [mv]) {
+      if (seen.has(e.name)) continue;
+      seen.add(e.name);
+      edits.push({ ref: net.find(e.name), name: e.name, to: e.to, pick: Number(m[1]) });
+    }
   }
   for (const m of text.matchAll(/^\s*([a-z]+\d*\.[a-z]+\d*)\s*=\s*(-?\d+(?:\.\d+)?)/gm)) {
     const ref = net.find(m[1]);

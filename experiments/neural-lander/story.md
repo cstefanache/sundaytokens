@@ -83,8 +83,14 @@ has:
   0.05), for every weight. That is 38 weights × 10 moves × 5 flights (the default round), a fraction of a second, because
   the courses are seeded and the physics has no noise. The prompt lists the five best moves
   with how many flights each helps and hurts, as
-  `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/10, better on 6 flights, worse on 2`,
-  and the pairs of them that, flown together, beat both alone;
+  `M1  a6.vy = -1.50 (now +0.00): reward 104.0 (+11.0), landed 1/10, better on 6 flights, worse on 2`.
+  Pairs are measured too: the 40 best moves of any size, every two on different weights flown
+  together (about 780 more re-flights, a second or so). The pairs that raise the reward are
+  ranked with the single moves, and a pair is one pick:
+  `M1  a4.vy = 0.10 and a3.dx = 1.26 (now +0.20, +0.26): reward 149.0 (+11.6), landed 4/5`.
+  That one is from a network Qwen 2B had been stuck on for 13 rounds, where the best single
+  move was worth +0.0 and 34 pairs raised the reward. Earlier the page only paired the five
+  best single moves, which near a local best is none at all;
 - one line counting what stopped the landings, in the order of the priorities ("tilted over
   15° 10/10, falling faster than 8 m/s 9/10, off the pad 6/10");
 - the full weight table.
@@ -126,13 +132,20 @@ flight and per line, and answers again; the prompt is the same up to that note, 
 only reads the note. A retry may write only one line, sampled at temperature 1.0 instead of
 0.8: in a run with the short prompt, Qwen 2B answered a failed stack of four moves with the
 same four moves, twice. If none of three answers would raise the reward, nothing is flown,
-since on the same courses it would only cost a round that is then undone. The model is asked
-again from the same flights, told what it tried, and those lines count as failed. Near a local
-best, where no single move raises the reward, that could go on forever: one run asked Qwen 2B
-about round 29 over and over. So after two held rounds the best answer tried is flown anyway, as
-an experiment (with Keep the best weights on, a worse round is undone and its lines count as
-failed), and if no answer was usable at all, the next round flies new courses. The Edits
-list shows each line's share, the predicted average, and the answers that weren't flown. With
+since on the same courses it would only cost a round that is then undone. Instead the next round
+flies a new set of courses, with the same weights.
+
+That used to be different. The model was asked again from the same flights, told what it tried,
+and after two such held rounds the best answer tried was flown anyway as an experiment, and undone
+the round after. Near a local best, where no single move raises the reward, that is nine asks a
+round for nothing: in one run Qwen 2B reached 137 (three of five landed) by round 8 and then
+spent 13 rounds and 115 asks without a better round. A script that replays the page's loop
+offline, on 48 starts with 90 asks each, showed how much the dead end costs. Always taking the
+best measured move, it landed all five courses on 7 starts with holds and experiments, on 21
+when the experiment was kept instead of undone, and on 38 when it moved to new courses at once.
+A noisier picker, closer to how the model answers, went from 11 to 20. A dead end on one set of
+courses is rarely one on the next, and a network that then lands a fresh set has learned more
+than one set of courses. The Edits list shows each line's share and the predicted average. With
 new courses every round, answers are not tested: the next round's courses aren't
 known yet.
 
@@ -210,3 +223,17 @@ same JSON, deflated and base64-encoded after `#share=`, so it never reaches a se
 - As a reference point, a plain hill climber (random nudges, keep only improvements) needed
   about 1,800 tries to land two of three fixed courses. A model gets a few hundred rounds in
   an evening, so each edit has to be a lot better than random to get there.
+- Offline, the dead ends mattered more than the model. A script replaying the page's loop
+  stalled at about the same score whether it always took M1, picked one of the five at random,
+  or wrote its own values 60% of the time the way the model does. A stronger optimizer, an
+  evolution strategy with thousands of tries, landed all five courses on only half the starts.
+  More neurons, other input scales, bigger moves, a curriculum of 1 to 5 courses and moves of a
+  whole neuron at once changed little. Two things did: new courses as soon as no answer helps,
+  and measured pairs of moves as picks. Over 48 starts and 90 asks each, the noisy picker landed
+  all five courses on 11 starts before, 20 with new courses, and 46 with pairs too; always
+  taking M1 went from 7 to 38 to 48.
+- With both, Qwen 2B on the same three starts as the version before them: seed 7 landed all
+  five courses in round 11 after 12 asks (before: stuck at 137 after 121 asks), seed 11 after
+  13 asks (before: 26), seed 23 after 11 asks (before: a best of 110 after 44 asks). About 70%
+  of its edits were a picked pair. After its first full landing most new sets of courses
+  landed on their first round too, so it had learned to land, not five courses.

@@ -27,7 +27,7 @@ PRIORITIES (work on the first one that most flights still fail)
 5. Land clean: little sideways speed and upright at touchdown, then save fuel.
 
 HOW TO WORK
-Find what the network does wrong for that priority, and which weights carry the signal (for example ang → a hidden neuron → turn). The reward test lists single moves that were measured to help: use them, or try your own idea. Moves that each help alone often hurt together. Bold changes are fine while the ship is far from landing; small ones when it is close.
+Find what the network does wrong for that priority, and which weights carry the signal (for example ang → a hidden neuron → turn). The reward test lists moves that were measured to help, of one weight or two together: use them, or try your own idea. Moves that each help alone often hurt together; a move of two weights was flown with both. Bold changes are fine while the ship is far from landing; small ones when it is close.
 
 ANSWER
 THINK: the priority you work on, what is wrong, and what you change, in one or two sentences.
@@ -67,7 +67,7 @@ export const PLACEHOLDERS = {
     best: "best average so far (with a leading ;), or nothing",
     lastEdit: "the last edit, the reward before and after, and which parts moved",
     ledger: "every weight changed so far, the reward change after each change, and which direction paid off",
-    rewardTest: "every weight moved alone (up and down, five sizes), the courses re-flown: the reward each move earns and on how many flights it is better or worse, best first, and measured pairs",
+    rewardTest: "every weight moved alone (up and down, five sizes), the courses re-flown: the reward each move earns and on how many flights it is better or worse, best first, with the best pairs of moves flown together",
     effects: "which weights to raise or lower to change thrust or turn, strongest first",
     scorecard: "each dimension (air time, closest approach, end distance, speeds, tilt, fuel, points) vs last and best round",
     flightTable: "one row per flight with every dimension and its points",
