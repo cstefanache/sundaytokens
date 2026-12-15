@@ -119,6 +119,27 @@ a:hover { color: var(--green); text-decoration: underline; text-underline-offset
    letterboxed space. */
 .player { margin-bottom: 10px; }
 .player .screen { max-height: calc(100svh - 130px); }
+/* Full screen: the same window, fixed over the page under the (fixed) site header, so the
+   iframe never reloads. The header can be hidden for the whole screen. */
+.tb-max { display: none; gap: 10px; }
+.tb-max button, .statusbar a.fullscreen {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+}
+.statusbar a.fullscreen { color: var(--amber); }
+.tb-max button:hover { text-decoration: underline; }
+.player-max, .player-max body { overflow: hidden; }
+.player-max .site-header {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 103; max-width: none;
+  margin: 0; padding-top: 10px; padding-bottom: 10px; background: var(--bg);
+}
+.player-nohdr .site-header { display: none; }
+.player.max {
+  position: fixed; top: var(--hdr-h, 0px); left: 0; right: 0; bottom: 0; z-index: 102;
+  margin: 0; box-shadow: none; display: flex; flex-direction: column;
+}
+.player.max .tb-buttons { display: none; }
+.player.max .tb-max { display: flex; }
+.player.max .screen { flex: 1; aspect-ratio: auto !important; max-height: none; }
 /* First-visit instructions over the game (front matter `intro`). */
 .intro {
   position: absolute; inset: 0; z-index: 2;

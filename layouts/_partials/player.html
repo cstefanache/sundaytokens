@@ -5,6 +5,10 @@
   <div class="titlebar">
     <span>{{ .File.ContentBaseName }}.exe — {{ .Date.Format "Mon 02 Jan 2006" | lower }}</span>
     <span class="tb-buttons" aria-hidden="true">▫▫▫</span>
+    <span class="tb-max">
+      <button type="button" class="max-header" aria-pressed="false">[hide header]</button>
+      <button type="button" class="max-exit">[exit full screen ×]</button>
+    </span>
   </div>
   <div class="screen" style="{{ printf "aspect-ratio: %s" $ar | safeCSS }}">
     <iframe src="{{ $src }}" title="{{ .Title }}" loading="lazy" allow="fullscreen; autoplay; gamepad" allowfullscreen></iframe>
@@ -26,10 +30,64 @@
     <span>{{ range $i, $t := .GetTerms "tags" }}{{ if $i }} {{ end }}<a href="{{ $t.RelPermalink }}">#{{ $t.Data.Term }}</a>{{ end }}</span>
     <span>
       {{- with .Params.intro }}<a href="#" class="intro-open">[help]</a>{{ end }}
-      <a class="fullscreen" href="{{ $src }}" target="_blank" rel="noopener">[full screen]</a>
+      <a class="fullscreen" href="{{ $src }}">[full screen]</a>
       <a href="{{ site.Params.repo }}/tree/main/experiments/{{ .File.ContentBaseName }}/dev" target="_blank" rel="noopener">[source]</a>
     </span>
   </div>
+  <script>
+    /* Full screen keeps the game on this page: the player window grows to fill the
+       viewport (and the browser goes full screen where it can), with the site header
+       still on top and collapsible. The iframe is never moved or reloaded, so the game
+       keeps running when you switch in and out. Without JS the link opens prod/. */
+    (function () {
+      var win = document.currentScript.closest('.player');
+      var full = win.querySelector('a.fullscreen');
+      var hdrBtn = win.querySelector('.max-header');
+      var frame = win.querySelector('iframe');
+      var root = document.documentElement;
+      var key = 'player:header-hidden';
+      function setHeader(hidden) {
+        root.classList.toggle('player-nohdr', hidden);
+        hdrBtn.textContent = hidden ? '[show header]' : '[hide header]';
+        hdrBtn.setAttribute('aria-pressed', String(hidden));
+        try { localStorage.setItem(key, hidden ? '1' : ''); } catch (e) {}
+        measure();
+      }
+      function measure() {
+        var h = document.querySelector('.site-header');
+        var px = root.classList.contains('player-nohdr') || !h ? 0 : h.offsetHeight;
+        root.style.setProperty('--hdr-h', px + 'px');
+      }
+      function on() { return win.classList.contains('max'); }
+      function enter() {
+        if (on()) return;
+        frame.loading = 'eager';
+        win.classList.add('max');
+        root.classList.add('player-max');
+        var hidden = false;
+        try { hidden = localStorage.getItem(key) === '1'; } catch (e) {}
+        setHeader(hidden);
+        full.textContent = '[exit full screen]';
+        if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(function () {});
+        frame.focus({ preventScroll: true });
+      }
+      function exit() {
+        if (!on()) return;
+        win.classList.remove('max');
+        root.classList.remove('player-max', 'player-nohdr');
+        full.textContent = '[full screen]';
+        if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
+        win.scrollIntoView({ block: 'nearest' });
+      }
+      full.addEventListener('click', function (e) { e.preventDefault(); on() ? exit() : enter(); });
+      win.querySelector('.max-exit').addEventListener('click', exit);
+      hdrBtn.addEventListener('click', function () { setHeader(!root.classList.contains('player-nohdr')); });
+      // Leaving the browser's full screen (Esc) leaves ours too.
+      document.addEventListener('fullscreenchange', function () { if (!document.fullscreenElement) exit(); });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && on() && !e.target.closest('.intro')) exit(); });
+      window.addEventListener('resize', function () { if (on()) measure(); });
+    })();
+  </script>
   {{- with .Params.intro }}
   <script>
     (function () {

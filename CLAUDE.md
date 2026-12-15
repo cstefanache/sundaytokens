@@ -40,6 +40,13 @@ so you can push on Wednesday and it appears on Sunday by itself.
 **Home page:** the newest experiment plays at the top with the same tabs as its page, then the 3 before it, then the 3 with the
 highest `popularity` in front matter (not counting the ones already shown).
 
+**Full screen:** the player's `[full screen]` never navigates to `prod/`. It grows the same
+player window over the page (and asks the browser for full screen), keeps the site header on top
+with a `[hide header]` toggle (remembered), and `[exit full screen]` / Esc puts it back. The
+iframe is never moved, re-parented or given a new `src`, so the game keeps running across the
+switch; keep it that way (moving an iframe in the DOM reloads it). Experiments must handle
+`resize` of their own window. Without JS the link still opens `prod/` as a fallback.
+
 **Custom build:** if `dev/` has its own `package.json` with a `build` script (Vite, etc.),
 `npm run build` runs that instead; make it output to `../prod`.
 
