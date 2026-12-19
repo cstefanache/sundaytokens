@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neural Lander</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Opened on its own (full screen), install the isolation worker and reload once so
+    // the model can use every CPU thread. Inside the site's iframe this can't help.
+    (function () {
+      if (self.crossOriginIsolated || window.top !== window || !("serviceWorker" in navigator)) return;
+      if (/[?&]editor=none\b/.test(location.search)) return; // no model, no threads needed (and no reload for thumbnails)
+      if (!("credentialless" in HTMLIFrameElement.prototype)) return; // browser lacks COEP credentialless
+      navigator.serviceWorker.register("coi.sw.js").then(function (reg) {
+        if (navigator.serviceWorker.controller) return;
+        var go = function () {
+          try { if (sessionStorage.getItem("coi-reload")) return; sessionStorage.setItem("coi-reload", "1"); } catch (e) {}
+          location.reload();
+        };
+        if (reg.active) go();
+        else navigator.serviceWorker.addEventListener("controllerchange", go);
+      }).catch(function () {});
+    })();
+  </script>
+  <!-- Dev only: lets the unbundled modules import wllama. The production build bundles it. -->
+  <script type="importmap">
+    { "imports": {
+      "@wllama/wllama": "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js",
+      "@wllama/wllama/esm/wasm-from-cdn.js": "https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm-from-cdn.js"
+    } }
+  </script>
+</head>
+<body>
+  <header id="hud">
+    <span class="brand">NEURAL LANDER</span>
+    <span id="status"></span>
+    <span class="btns">
+      <button id="pause" title="pause the flight (space)">pause</button>
+      <button data-speed="1">1×</button><button data-speed="3">3×</button><button data-speed="10">10×</button><button data-speed="0" title="as fast as the browser can">max</button>
+      <button id="editor-btn" title="choose who changes the network after each round"></button>
+      <button id="models-btn" title="fly a past model just to watch it, no editing">play</button>
+      <button id="manual-btn" title="fly the lander yourself: arrow keys or WASD">manual</button>
+      <button id="settings-btn" title="network, runtime, prompts, sharing, start over">settings</button>
+    </span>
+  </header>
+  <div id="stage">
+    <div id="view">
+      <canvas id="game"></canvas>
+      <div id="overlay" hidden></div>
+      <div id="playbar" hidden></div>
+      <div id="offer" role="status" hidden></div>
+    </div>
+    <div id="strip">
+      <canvas id="netc" role="img" aria-label="The network deciding: what it senses, the signals through its weights, and what it does with the engine and the turn"></canvas>
+      <div id="tip" hidden></div>
+      <p class="legend"><i class="pos"></i>pushes up <i class="neg"></i>pushes down <i class="hot"></i>just changed <span id="net-info"></span></p>
+    </div>
+    <div id="picker" hidden></div>
+  </div>
+  <aside id="side">
+    <section class="box">
+      <h4>Score per flight <small id="chart-info"></small></h4>
+      <canvas id="chart"></canvas>
+    </section>
+    <section class="box grow">
+      <h4>Edits <small>newest first</small></h4>
+      <div id="log"></div>
+    </section>
+  </aside>
+  <dialog id="settings">
+    <form method="dialog">
+      <div class="head">
+      <h3>Settings</h3>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="net">Neural Net</button>
+        <button type="button" role="tab" data-tab="runtime">Runtime</button>
+        <button type="button" role="tab" data-tab="prompts">Prompts</button>
+        <button type="button" role="tab" data-tab="share">Share</button>
+      </div>
+      </div>
+      <div class="body">
+      <section class="panel" data-panel="net" role="tabpanel">
+        <label>Hidden layers <input name="hidden" placeholder="8 or 8,6"> <small>1–3 layers of 2–12 neurons, e.g. <code>8</code> or <code>10,6</code>. Changing it starts a new network.</small></label>
+        <label>Edits per round, at most <input name="maxEdits" type="number" min="1" max="12"> <small>how many weights the editor may change after a round</small></label>
+        <label>Largest change per weight <input name="maxStep" type="number" step="0.1" min="0" max="8"> <small>how far one edit may move a weight; bigger requests are cut to it. <code>0</code> = no limit.</small></label>
+        <label class="check"><input name="revert" type="checkbox"> Keep the best weights <small>(a round that scores below the best round is undone; off = the editor lives with its mistakes)</small></label>
+      </section>
+      <section class="panel" data-panel="runtime" role="tabpanel">
+        <label>Seed <input name="seed" inputmode="numeric" placeholder="random"> <button type="button" id="seed-random" title="a new random seed">random</button> <small>picks the starting weights and the landing courses. <b>Start over</b> with the same seed to test a prompt change from the same start; empty = a random one.</small></label>
+        <label class="check"><input name="vary" type="checkbox"> New landing courses every round <small>(off = the same courses each round, so scores compare fairly and each answer is tested before it is flown)</small></label>
+        <label>Flights per round <input name="perRound" type="number" min="1" max="10"> <small>the editor looks at the network after this many flights</small></label>
+      </section>
+      <section class="panel prompts" data-panel="prompts" role="tabpanel">
+        <p class="hint">What the model reads before it rewrites the weights. <code>{name}</code> is filled in when the prompt is sent; click a name to insert it. Whatever you write, the answer is held to one <code>THINK:</code> line and a few edit lines. Changes apply from the next edit and are saved in this browser.</p>
+        <div class="split">
+          <div class="editors">
+            <label>Instructions <small>(system prompt, the same every round)</small></label>
+            <textarea name="system" spellcheck="false"></textarea>
+            <div class="ph" data-for="system"></div>
+            <label>Round report <small>(user message, rebuilt every round)</small></label>
+            <textarea name="round" spellcheck="false"></textarea>
+            <div class="ph" data-for="round"></div>
+            <div class="row">
+              <button type="button" id="prompts-reset" title="put the built-in prompts back in the editors">built-in prompts</button>
+            </div>
+          </div>
+          <div class="preview">
+            <label>Preview <small>(what the model reads, filled in with the last round; updates as you type)</small></label>
+            <pre></pre>
+          </div>
+        </div>
+      </section>
+      <section class="panel share" data-panel="share" role="tabpanel">
+        <p class="hint">This run's settings, its landing courses and its best weights (and your prompts, if you rewrote them). Loading one starts a new run from those weights; your past models stay saved.</p>
+        <div class="row">
+          <button type="button" id="share-file">download file</button>
+          <button type="button" id="share-link">copy link</button>
+          <button type="button" id="share-load">load file…</button>
+          <input type="file" id="share-input" accept=".json,application/json" hidden>
+        </div>
+        <small id="share-msg" role="status"></small>
+      </section>
+      </div>
+      <div class="row foot">
+        <button value="apply" class="primary">apply</button>
+        <button value="cancel">cancel</button>
+        <span class="spacer"></span>
+        <button value="wipe" title="a fresh run from round 1, from the seed in Runtime">start over</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="models">
+    <form method="dialog">
+      <h3>Past models</h3>
+      <p class="hint">The best network of every training run, saved in this browser. Play one to watch it fly on a new level every flight; nothing is edited, and training waits until you go back.</p>
+      <div class="list"></div>
+      <div class="row"><span class="spacer"></span><button value="close">close</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

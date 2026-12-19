@@ -7,7 +7,8 @@ Hugo site with one small browser experiment published every Sunday. README.md is
 
 ```
 experiments/<slug>/
-  index.md     page: title, date, description, tags, popularity, aspect, motivation, intro;
+  index.md     page: title, date, description, tags, popularity, aspect, aspectPhone
+               (optional, the shape on phones), motivation, intro;
                the body becomes the "How to play" tab, motivation goes on the Story tab,
                intro (optional) is shown over the game on the first visit
   thumb.png    thumbnail (png/jpg/webp/svg), optional
